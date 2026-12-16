@@ -116,9 +116,19 @@ pub fn build(b: *std.Build) void {
     const options = b.addOptions();
     options.addOption([]const u8, "version", version);
 
+    // SDL's zig build script unconditionally enables HAVE_POSIX_SPAWN_FILE_ACTIONS_ADDCHDIR_NP
+    // on Linux, even though that symbol was only added in glibc 2.29.
+    const sdl_overrides: []const []const u8 = if (target.result.os.tag == .linux and
+        target.result.abi.isGnu() and
+        target.result.os.version_range.linux.glibc.order(.{ .major = 2, .minor = 29, .patch = 0 }) == .lt)
+        &.{"-UHAVE_POSIX_SPAWN_FILE_ACTIONS_ADDCHDIR_NP"}
+    else
+        &.{};
+
     const sdl_dep = b.dependency("sdl", .{
         .target = target,
         .optimize = optimize,
+        .build_config_h_overrides = sdl_overrides,
     });
     const sdl_lib = sdl_dep.artifact("SDL3");
 
