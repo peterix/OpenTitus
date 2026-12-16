@@ -51,6 +51,7 @@ var black: u32 = 0;
 pub var screen: ?*SDL.Surface = null;
 pub var window: ?*SDL.Window = null;
 var renderer: ?*SDL.Renderer = null;
+var frame_texture: ?*SDL.Texture = null;
 pub var icon: ?*SDL.Surface = null;
 
 const iconBMP = @embedFile("../res/titus.bmp");
@@ -138,6 +139,17 @@ pub fn window_init() !void {
     }
     black = SDL.mapSurfaceRGB(screen, 0, 0, 0);
 
+    frame_texture = SDL.createTexture(renderer, pixelFormat, SDL.TEXTUREACCESS_STREAMING, game_width, game_height);
+    if (frame_texture == null) {
+        std.debug.print("Unable to create frame texture: {s}\n", .{SDL.getError()});
+        return WindowError.Other;
+    }
+    errdefer {
+        SDL.destroyTexture(frame_texture);
+        frame_texture = null;
+    }
+    _ = SDL.setTextureScaleMode(frame_texture, SDL.SCALEMODE_NEAREST);
+
     if (!SDL.setRenderLogicalPresentation(renderer, game_width, game_height, SDL.LOGICAL_PRESENTATION_LETTERBOX)) {
         return WindowError.Other;
     }
@@ -148,11 +160,25 @@ pub fn window_init() !void {
 }
 
 pub fn window_deinit() void {
+    if (frame_texture != null) {
+        SDL.destroyTexture(frame_texture);
+        frame_texture = null;
+    }
     if (screen != null) {
         SDL.destroySurface(screen);
+        screen = null;
     }
-    if(icon != null) {
+    if (icon != null) {
         SDL.destroySurface(icon);
+        icon = null;
+    }
+    if (renderer != null) {
+        SDL.destroyRenderer(renderer);
+        renderer = null;
+    }
+    if (window != null) {
+        SDL.destroyWindow(window);
+        window = null;
     }
 }
 
@@ -162,11 +188,9 @@ pub fn window_clear(rect: [*c]SDL.Rect) void {
 }
 
 pub fn window_render() void {
-    if (screen == null) {
-        return;
-    }
-    const frame = SDL.createTextureFromSurface(renderer, screen);
-    _ = SDL.setTextureScaleMode(frame, 0);
+    const surface = screen orelse return;
+    const texture = frame_texture orelse return;
+    _ = SDL.updateTexture(texture, null, surface.pixels, surface.pitch);
     // FIXME: process error.
     _ = SDL.setRenderDrawColor(renderer, 0, 0, 0, 255);
     _ = SDL.renderClear(renderer);
@@ -178,7 +202,7 @@ pub fn window_render() void {
     };
 
     // draw game
-    _ = SDL.renderTexture(renderer, frame, &rect, &rect);
+    _ = SDL.renderTexture(renderer, texture, &rect, &rect);
 
     // draw debug overlay
     if(debug.controller_osd) {
@@ -209,5 +233,4 @@ pub fn window_render() void {
     }
 
     _ = SDL.renderPresent(renderer);
-    SDL.destroyTexture(frame);
 }

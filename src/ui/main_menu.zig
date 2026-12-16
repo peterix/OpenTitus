@@ -221,7 +221,7 @@ pub fn view_menu(io: std.Io, file: ImageFile, allocator: std.mem.Allocator) !?Ch
         _ = SDL.setSurfaceAlphaMod(frame, @truncate(image_alpha));
         _ = SDL.blitSurface(frame, null, window.screen, null);
         window.window_render();
-        SDL.delay(1);
+        SDL.delay(16);
     }
     _ = SDL.setSurfaceBlendMode(frame, SDL.BLENDMODE_NONE);
 
@@ -294,7 +294,7 @@ pub fn view_menu(io: std.Io, file: ImageFile, allocator: std.mem.Allocator) !?Ch
         menu_image.draw(frame, selection);
         _ = SDL.blitSurface(frame, null, window.screen, null);
         window.window_render();
-        SDL.delay(1);
+        SDL.delay(16);
     }
 
     // Close the menu

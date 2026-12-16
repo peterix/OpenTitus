@@ -298,6 +298,6 @@ pub fn fadeout() void {
         _ = SDL.blitSurface(image, &rect, window.screen, &rect);
         window.window_render();
 
-        SDL.delay(1);
+        SDL.delay(16);
     }
 }

@@ -52,12 +52,10 @@ pub fn music_wait_to_finish() void {
     if (!game.settings.music) {
         return;
     }
-    if (engine.backend == null) {
-        return;
-    }
+    const backend = &(engine.backend orelse return);
 
     while (true) {
-        SDL.delay(1);
+        SDL.delay(10);
         const input_state = input.processEvents();
         switch (input_state.action) {
             .Quit => {
@@ -72,7 +70,10 @@ pub fn music_wait_to_finish() void {
         if (input_state.should_redraw) {
             window.window_render();
         }
-        if (!engine.backend.?.isPlayingATrack()) {
+        backend.lock();
+        const playing = backend.isPlayingATrack();
+        backend.unlock();
+        if (!playing) {
             return;
         }
     }
@@ -82,12 +83,11 @@ pub fn music_restart_if_finished() void {
     if (!game.settings.music) {
         return;
     }
-    if (engine.backend == null) {
-        return;
-    }
-
-    if (!engine.backend.?.isPlayingATrack()) {
-        playTrack(engine.last_song);
+    const backend = &(engine.backend orelse return);
+    backend.lock();
+    defer backend.unlock();
+    if (!backend.isPlayingATrack()) {
+        backend.playTrack(engine.last_song);
     }
 }
 

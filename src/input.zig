@@ -813,7 +813,7 @@ pub fn waitforbutton() c_int {
         {
             window.window_render();
         }
-        SDL.delay(1);
+        SDL.delay(10);
     }
     return waiting;
 }

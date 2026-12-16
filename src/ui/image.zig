@@ -213,7 +213,7 @@ pub fn viewImageFile(io: std.Io, file: ImageFile, display_mode: DisplayMode, del
                 window.window_clear(null);
                 _ = SDL.blitSurface(image_surface, &src, window.screen, &dest);
                 window.window_render();
-                SDL.delay(1);
+                SDL.delay(16);
             }
 
             while (activedelay) //Visible delay
@@ -232,7 +232,7 @@ pub fn viewImageFile(io: std.Io, file: ImageFile, display_mode: DisplayMode, del
                 {
                     window.window_render();
                 }
-                SDL.delay(1);
+                SDL.delay(10);
                 if ((SDL.getTicks() - tick_start + fade_time) >= delay) {
                     activedelay = false;
                 }
@@ -260,7 +260,7 @@ pub fn viewImageFile(io: std.Io, file: ImageFile, display_mode: DisplayMode, del
                 window.window_clear(null);
                 _ = SDL.blitSurface(image_surface, &src, window.screen, &dest);
                 window.window_render();
-                SDL.delay(1);
+                SDL.delay(16);
             }
         },
         .FadeOut => {
@@ -296,7 +296,7 @@ pub fn viewImageFile(io: std.Io, file: ImageFile, display_mode: DisplayMode, del
                 window.window_clear(null);
                 _ = SDL.blitSurface(image_surface, &src, window.screen, &dest);
                 window.window_render();
-                SDL.delay(1);
+                SDL.delay(16);
             }
         },
     }

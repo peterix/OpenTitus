@@ -16,6 +16,7 @@ pub const Palette = This.SDL_Palette;
 pub const Color = This.SDL_Color;
 pub const Window = This.SDL_Window;
 pub const Renderer = This.SDL_Renderer;
+pub const Texture = This.SDL_Texture;
 pub const Rect = This.SDL_Rect;
 pub const FRect = This.SDL_FRect;
 pub const Keymod = This.SDL_Keymod;
@@ -299,6 +300,7 @@ pub const fillSurfaceRect = This.SDL_FillSurfaceRect;
 pub const setSurfaceClipRect = This.SDL_SetSurfaceClipRect;
 pub const blitSurface = This.SDL_BlitSurface;
 pub const blitSurfaceScaled = This.SDL_BlitSurfaceScaled;
+pub const SCALEMODE_NEAREST = This.SDL_SCALEMODE_NEAREST;
 pub const SCALEMODE_LINEAR = This.SDL_SCALEMODE_LINEAR;
 
 // Event loop
@@ -334,9 +336,12 @@ pub const createRenderer = This.SDL_CreateRenderer;
 pub const destroyRenderer = This.SDL_DestroyRenderer;
 
 pub const LOGICAL_PRESENTATION_LETTERBOX = This.SDL_LOGICAL_PRESENTATION_LETTERBOX;
+pub const TEXTUREACCESS_STREAMING = This.SDL_TEXTUREACCESS_STREAMING;
 pub const setRenderLogicalPresentation = This.SDL_SetRenderLogicalPresentation;
 pub const setRenderDrawColor = This.SDL_SetRenderDrawColor;
+pub const createTexture = This.SDL_CreateTexture;
 pub const createTextureFromSurface = This.SDL_CreateTextureFromSurface;
+pub const updateTexture = This.SDL_UpdateTexture;
 pub const setTextureScaleMode = This.SDL_SetTextureScaleMode;
 pub const destroyTexture = This.SDL_DestroyTexture;
 pub const renderLine = This.SDL_RenderLine;
