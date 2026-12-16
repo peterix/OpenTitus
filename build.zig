@@ -64,7 +64,8 @@ fn setup_game_build(
             if (b.sysroot) |sysroot| {
                 exe.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ sysroot, "usr/include" }) });
                 exe.root_module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ sysroot, "System/Library/Frameworks" }) });
-                exe.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sysroot, "usr/lib" }) });
+                // Zig's Mach-O linker prepends --sysroot to -L paths automatically.
+                exe.root_module.addLibraryPath(.{ .cwd_relative = "/usr/lib" });
             }
         }
     }
