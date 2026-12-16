@@ -58,6 +58,16 @@ fn setup_game_build(
     exe.root_module.linkLibrary(sdl_lib);
     exe.root_module.linkSystemLibrary("m", .{});
     exe.root_module.addOptions("config", options);
+
+    if (exe.root_module.resolved_target) |t| {
+        if (t.result.os.tag == .macos) {
+            if (b.sysroot) |sysroot| {
+                exe.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ sysroot, "usr/include" }) });
+                exe.root_module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ sysroot, "System/Library/Frameworks" }) });
+                exe.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sysroot, "usr/lib" }) });
+            }
+        }
+    }
 }
 
 fn build_game(b: *std.Build, name: []const u8, target: ResolvedTarget, optimize: std.builtin.OptimizeMode, options: *std.Build.Step.Options, sdl_lib: *std.Build.Step.Compile) *Step.Compile {
