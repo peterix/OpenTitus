@@ -34,7 +34,8 @@ You need the original game files to make use of OpenTitus. OpenTitus parses the 
 * Build and install using `make release`. The files go into `zig-out`.
 * Place the original game files in `zig-out/MOKTAR` and/or `zig-out/TITUS` folders.
 * Optionally, for the Amiga music and sound effects, copy the files from the Amiga version of the game into an `AMIGA` subfolder, like `zig-out/TITUS/AMIGA`. The music needs the `.pat` files and the instrument samples (`kiki`, `cristelle`, ...), the sound effects need `ressort`, `ballon`, `tirperso`, `coup` and `fox` (Titus) or `lagaf` (Moktar).
-* Run `opentitus` inside the `zig-out` folder.
+* Run `opentitus` inside the `zig-out` folder. Started from elsewhere, it looks for the game files next to itself.
+* On macOS, build with `make release_macos` (needs Xcode or its command line tools). The release builds aren't signed, so the first time, open `opentitus` with right click → Open, or remove the quarantine flag with `xattr -dr com.apple.quarantine OpenTitus`.
 
 With both games installed, `opentitus --game titus` or `opentitus --game moktar` skips the game selection.
 

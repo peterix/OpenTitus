@@ -1,25 +1,37 @@
 name: Release
 
+# A version tag builds everything and publishes a release.
+# Running the workflow by hand only builds, the archives are kept as artifacts of the run.
 on:
     push:
         tags:
             - "v[0-9]+.[0-9]+.[0-9]+"
+    workflow_dispatch:
 
 jobs:
-    job:
+    version:
         runs-on: ubuntu-latest
-        name: Release
+        outputs:
+            version: ${{ steps.version.outputs.version }}
         steps:
-            # Determine version based on the tag
             - id: version
               name: Write release version
               run: |
-                  VERSION=${GITHUB_REF_NAME#v}
+                  if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+                      VERSION=${GITHUB_REF_NAME#v}
+                  else
+                      VERSION=0.0.0-${GITHUB_SHA::7}
+                  fi
                   echo Version: $VERSION
                   echo "version=$VERSION" >> $GITHUB_OUTPUT
 
+    linux_windows:
+        needs: version
+        runs-on: ubuntu-latest
+        name: Linux and Windows
+        steps:
             - name: Checkout
-              uses: actions/checkout@v3
+              uses: actions/checkout@v4
 
             - name: Install zig
               uses: mlugg/setup-zig@v2
@@ -28,19 +40,60 @@ jobs:
 
             - name: Build
               env:
-                VERSION: ${{ steps.version.outputs.version }}
+                VERSION: ${{ needs.version.outputs.version }}
                 PREFIX: ./OpenTitus/
               run: make release
 
             - name: Create Release Archive
-              uses: thedoctor0/zip-release@0.7.5
+              run: zip -r OpenTitus-${{ needs.version.outputs.version }}.zip OpenTitus
+
+            - uses: actions/upload-artifact@v4
               with:
-                  type: "zip"
-                  directory: .
-                  path: OpenTitus
-                  filename: OpenTitus-${{ steps.version.outputs.version }}.zip
+                  name: OpenTitus-${{ needs.version.outputs.version }}
+                  path: OpenTitus-${{ needs.version.outputs.version }}.zip
+
+    macos:
+        needs: version
+        runs-on: macos-latest
+        name: macOS
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v4
+
+            - name: Install zig
+              uses: mlugg/setup-zig@v2
+              with:
+                  version: 0.16.0
+
+            - name: Build
+              env:
+                VERSION: ${{ needs.version.outputs.version }}
+                PREFIX: ./OpenTitus/
+              run: make release_macos
+
+            - name: Create Release Archive
+              run: zip -r OpenTitus-${{ needs.version.outputs.version }}-macos.zip OpenTitus
+
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: OpenTitus-${{ needs.version.outputs.version }}-macos
+                  path: OpenTitus-${{ needs.version.outputs.version }}-macos.zip
+
+    release:
+        if: github.ref_type == 'tag'
+        needs: [version, linux_windows, macos]
+        runs-on: ubuntu-latest
+        name: Release
+        permissions:
+            contents: write
+        steps:
+            - uses: actions/download-artifact@v4
+              with:
+                  merge-multiple: true
 
             - name: Release
               uses: softprops/action-gh-release@v2
               with:
-                  files: OpenTitus-${{ steps.version.outputs.version }}.zip
+                  files: |
+                      OpenTitus-${{ needs.version.outputs.version }}.zip
+                      OpenTitus-${{ needs.version.outputs.version }}-macos.zip

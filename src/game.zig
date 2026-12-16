@@ -161,9 +161,26 @@ fn runReplay(frames: usize, requested_game: ?data.GameType) !u8 {
     return 0;
 }
 
+/// The game files, settings and saves all live next to each other. When started from somewhere else, like from the
+/// Finder on macOS, look for them next to the executable.
+fn findGameDirectory() void {
+    const found = data.probeGameFiles(io);
+    if (found.titus or found.moktar) {
+        return;
+    }
+    var buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const length = std.process.executableDirPath(io, &buffer) catch return;
+    var dir = std.Io.Dir.cwd().openDir(io, buffer[0..length], .{}) catch return;
+    defer dir.close(io);
+    std.process.setCurrentDir(io, dir) catch |err| {
+        std.log.warn("Cannot change to the game directory {s}: {}", .{ buffer[0..length], err });
+    };
+}
+
 pub fn run(init: std.process.Init) !u8 {
     allocator = init.gpa;
     io = init.io;
+    findGameDirectory();
 
     const options = try parseOptions(try init.minimal.args.toSlice(init.arena.allocator()));
 
