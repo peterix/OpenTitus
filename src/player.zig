@@ -992,7 +992,6 @@ fn ACTION_PRG(level: *lvl.Level, action: PlayerAction) void {
     const player = &level.player;
     var tileX: i16 = undefined;
     var tileY: i16 = undefined;
-    var diffX: i16 = undefined;
     var speed_x: i16 = undefined;
     var speed_y: i16 = undefined;
 
@@ -1131,47 +1130,7 @@ fn ACTION_PRG(level: *lvl.Level, action: PlayerAction) void {
                     }
                 } else {
                     if (!globals.CARRY_FLAG) {
-                        for (&level.object) |*object| {
-                            // First do a quick test
-                            if (!object.sprite.enabled or @abs(player.sprite.y - object.sprite.y) >= 20) {
-                                continue;
-                            }
-                            diffX = player.sprite.x - object.sprite.x;
-                            if (!player.sprite.flipped) {
-                                diffX = 0 - diffX;
-                            }
-                            if (data.game == .Moktar) {
-                                if (diffX >= 25) {
-                                    continue;
-                                }
-                            } else if (data.game == .Titus) {
-                                if (diffX >= 20) {
-                                    continue;
-                                }
-                            }
-
-                            // X distance check
-                            if (object.sprite.x > player.sprite.x) { // The object is right
-                                if (object.sprite.x > player.sprite.x + 32) {
-                                    continue; // The object is too far right
-                                }
-                            } else { // The object is left
-                                if (object.sprite.x + object.sprite.spritedata.?.collwidth < player.*.sprite.x) {
-                                    continue; // The object is too far left
-                                }
-                            }
-
-                            // Y distance check
-                            if (object.sprite.y < player.sprite.y) {
-                                if (object.sprite.y <= player.sprite.y - 10) {
-                                    continue;
-                                }
-                            } else {
-                                if (object.sprite.y - object.sprite.spritedata.?.collheight + 1 >= player.*.sprite.y) {
-                                    continue;
-                                }
-                            }
-
+                        if (findGrabObject(&player.sprite, &level.object)) |object| {
                             // Take the object
                             events.triggerEvent(.PlayerPickup);
                             globals.FUME_FLAG = 0;
@@ -1191,86 +1150,27 @@ fn ACTION_PRG(level: *lvl.Level, action: PlayerAction) void {
                             } else {
                                 player.sprite2.x = player.sprite.x + 12;
                             }
-                            break;
+                        } else if (findGrabEnemy(&player.sprite, &level.enemy)) |enemy| {
+                            events.triggerEvent(.PlayerPickupEnemy);
+                            globals.FUME_FLAG = 0;
+                            enemy.sprite.speed_y = 0;
+                            enemy.sprite.speed_x = 0;
+                            globals.GRAVITY_FLAG = 4;
+                            player.*.sprite2.flipped = enemy.sprite.flipped;
+                            player.*.sprite2.flash = enemy.sprite.flash;
+                            player.*.sprite2.invincibility_frames = enemy.sprite.invincibility_frames;
+                            player.*.sprite2.visible = enemy.sprite.visible;
+                            sprites.updatesprite(level, &player.sprite2, enemy.carry_sprite, false);
+                            enemy.sprite.enabled = false;
+                            globals.CARRY_FLAG = true;
+                            globals.SEECHOC_FLAG = 0;
+                            player.sprite2.y = player.sprite.y - 4;
+                            if (player.sprite.flipped) {
+                                player.sprite2.x = player.sprite.x - 10;
+                            } else {
+                                player.sprite2.x = player.*.sprite.x + 12;
+                            }
                         }
-                        if (!globals.CARRY_FLAG) { // No objects taken, check if he picks up an enemy!
-                            for (&level.enemy) |*enemy| {
-                                if (!enemy.sprite.enabled or @abs(player.sprite.y - enemy.sprite.y) >= 20) {
-                                    continue;
-                                }
-                                diffX = player.sprite.x - enemy.sprite.x;
-                                if (!player.sprite.flipped) {
-                                    diffX = 0 - diffX;
-                                }
-                                if (data.game == .Moktar) {
-                                    if (diffX >= 25) {
-                                        continue;
-                                    }
-                                } else if (data.game == .Titus) {
-                                    if (diffX >= 20) {
-                                        continue;
-                                    }
-                                }
-
-                                // The ordinary test
-                                if (enemy.carry_sprite == -1) {
-                                    continue;
-                                }
-
-                                // X
-                                if (enemy.sprite.x > player.sprite.x) { // The enemy is right
-                                    if (enemy.sprite.x > player.sprite.x + 32) {
-                                        continue; // The enemy is too far right
-                                    }
-                                } else { // The enemy is left
-                                    if (enemy.sprite.x + enemy.sprite.spritedata.?.collwidth < player.sprite.x) {
-                                        continue; // The enemy is too far left
-                                    }
-                                }
-
-                                // Y
-                                if (enemy.sprite.y < player.sprite.y) { // The enemy is above
-                                    if (enemy.sprite.y <= player.sprite.y - 10) {
-                                        continue;
-                                    }
-                                } else { // The enemy is below
-                                    if (enemy.sprite.y - enemy.sprite.spritedata.?.collheight - 1 >= player.sprite.y) {
-                                        continue;
-                                    }
-                                }
-
-                                if (enemy.sprite.number >= globals.FIRST_NMI) {
-                                    diffX = player.*.sprite.x - enemy.sprite.x;
-                                    if (enemy.sprite.flipped) {
-                                        diffX = -diffX;
-                                    }
-                                    if (diffX < 0) {
-                                        continue;
-                                    }
-                                }
-
-                                events.triggerEvent(.PlayerPickupEnemy);
-                                globals.FUME_FLAG = 0;
-                                enemy.sprite.speed_y = 0;
-                                enemy.sprite.speed_x = 0;
-                                globals.GRAVITY_FLAG = 4;
-                                player.*.sprite2.flipped = enemy.sprite.flipped;
-                                player.*.sprite2.flash = enemy.sprite.flash;
-                                player.*.sprite2.invincibility_frames = enemy.sprite.invincibility_frames;
-                                player.*.sprite2.visible = enemy.sprite.visible;
-                                sprites.updatesprite(level, &player.sprite2, enemy.carry_sprite, false);
-                                enemy.sprite.enabled = false;
-                                globals.CARRY_FLAG = true;
-                                globals.SEECHOC_FLAG = 0;
-                                player.sprite2.y = player.sprite.y - 4;
-                                if (player.sprite.flipped) {
-                                    player.sprite2.x = player.sprite.x - 10;
-                                } else {
-                                    player.sprite2.x = player.*.sprite.x + 12;
-                                }
-                                break;
-                            } // for loop, enemy
-                        } // condition (!CARRY_FLAG), check for enemy pickup
                     } // condition (!CARRY_FLAG), check for object/enemy pickup
                 } // condition ((ACTION_TIMER == 1) and (CARRY_FLAG)),
             } // condition (POSEREADY_FLAG == 0)
@@ -1563,4 +1463,221 @@ fn player_collide_with_objects(level: *lvl.Level) void {
         globals.jump_acceleration_counter = 0;
         globals.YFALL = 2;
     }
+}
+
+/// Forward grab reach, matching the original DOS game's unsigned `< 20` check in both Titus and Moktar.
+const GRAB_REACH_FRONT: i16 = 20;
+/// Small forgiveness behind the player's center when standing slightly past an item.
+const GRAB_REACH_BEHIND: i16 = 4;
+/// Extra behind-center forgiveness for gravity objects moving horizontally past the player from the front.
+const GRAB_REACH_BEHIND_INCOMING: i16 = 16;
+
+/// Signed horizontal offset from the player to `target`, positive in the direction the player is facing.
+fn grabOffsetX(player: *const lvl.Sprite, target: *const lvl.Sprite) i16 {
+    const dx = player.x - target.x;
+    return if (player.flipped) dx else -dx;
+}
+
+/// Whether `target` is within vertical reach for grabbing (matching the original DOS check).
+fn isInGrabYRange(player: *const lvl.Sprite, target: *const lvl.Sprite) bool {
+    if (@abs(player.y - target.y) >= 20) {
+        return false;
+    }
+    if (target.y < player.y) {
+        return target.y > player.y - 10;
+    } else {
+        return target.y - target.spritedata.?.collheight + 1 < player.y;
+    }
+}
+
+/// Ranking for grab candidates: anything in front beats anything behind; on the same side, closer wins.
+const GrabRank = struct {
+    behind: bool,
+    dist_x: u16,
+    dist_y: u16,
+
+    fn isBetterThan(self: GrabRank, other: GrabRank) bool {
+        if (self.behind != other.behind) {
+            return !self.behind;
+        }
+        if (self.dist_x != other.dist_x) {
+            return self.dist_x < other.dist_x;
+        }
+        return self.dist_y < other.dist_y;
+    }
+};
+
+fn findGrabObject(player: *const lvl.Sprite, level_objects: []lvl.Object) ?*lvl.Object {
+    var best: ?*lvl.Object = null;
+    var best_rank: GrabRank = undefined;
+
+    for (level_objects) |*object| {
+        if (!object.sprite.enabled or !isInGrabYRange(player, &object.sprite)) {
+            continue;
+        }
+        const dx = grabOffsetX(player, &object.sprite);
+        const moving_from_front = if (player.flipped) object.sprite.speed_x > 0 else object.sprite.speed_x < 0;
+        const min_dx: i16 = if (object.objectdata.gravity and moving_from_front)
+            -GRAB_REACH_BEHIND_INCOMING
+        else
+            -GRAB_REACH_BEHIND;
+        if (dx < min_dx or dx >= GRAB_REACH_FRONT) {
+            continue;
+        }
+        const rank = GrabRank{
+            .behind = dx < 0,
+            .dist_x = @abs(dx),
+            .dist_y = @abs(player.y - object.sprite.y),
+        };
+        if (best == null or rank.isBetterThan(best_rank)) {
+            best = object;
+            best_rank = rank;
+        }
+    }
+    return best;
+}
+
+fn findGrabEnemy(player: *const lvl.Sprite, level_enemies: []lvl.Enemy) ?*lvl.Enemy {
+    var best: ?*lvl.Enemy = null;
+    var best_rank: GrabRank = undefined;
+
+    for (level_enemies) |*enemy| {
+        if (!enemy.sprite.enabled or enemy.carry_sprite == -1 or !isInGrabYRange(player, &enemy.sprite)) {
+            continue;
+        }
+        const dx = grabOffsetX(player, &enemy.sprite);
+        if (dx < -GRAB_REACH_BEHIND or dx >= GRAB_REACH_FRONT) {
+            continue;
+        }
+        if (enemy.sprite.number >= globals.FIRST_NMI) {
+            var from_behind = player.x - enemy.sprite.x;
+            if (enemy.sprite.flipped) {
+                from_behind = -from_behind;
+            }
+            if (from_behind < 0) {
+                continue;
+            }
+        }
+        const rank = GrabRank{
+            .behind = dx < 0,
+            .dist_x = @abs(dx),
+            .dist_y = @abs(player.y - enemy.sprite.y),
+        };
+        if (best == null or rank.isBetterThan(best_rank)) {
+            best = enemy;
+            best_rank = rank;
+        }
+    }
+    return best;
+}
+
+fn makeTestSprite(x: i16, y: i16, flipped: bool, spritedata: *const lvl.SpriteData) lvl.Sprite {
+    return .{
+        .x = x,
+        .y = y,
+        .speed_x = 0,
+        .speed_y = 0,
+        .number = 0,
+        .visible = true,
+        .flash = false,
+        .invincibility_frames = 0,
+        .flipped = flipped,
+        .enabled = true,
+        .spritedata = spritedata,
+        .UNDER = 0,
+        .ONTOP = null,
+        .animation = null,
+        .droptobottom = false,
+        .killing = false,
+        .invisible = false,
+    };
+}
+
+fn makeTestObject(x: i16, y: i16, spritedata: *const lvl.SpriteData, objdata: *lvl.ObjectData) lvl.Object {
+    return .{
+        .sprite = makeTestSprite(x, y, false, spritedata),
+        .momentum = 0,
+        .init_enabled = true,
+        .init_sprite = 0,
+        .init_flash = false,
+        .init_visible = true,
+        .init_flipped = false,
+        .init_x = x,
+        .init_y = y,
+        .objectdata = objdata,
+    };
+}
+
+test "grab prefers closest item in front and ignores boxes behind" {
+    const box_sprite = lvl.SpriteData{ .width = 32, .height = 24, .collwidth = 30, .collheight = 24, .refwidth = 16, .refheight = 24 };
+    const junk_sprite = lvl.SpriteData{ .width = 8, .height = 16, .collwidth = 11, .collheight = 16, .refwidth = 4, .refheight = 16 };
+    var normal_data = lvl.ObjectData{};
+
+    // Facing left: box is 15 px behind (slot 0), junk is 16 px in front (slot 1)
+    const player_left = makeTestSprite(100, 100, true, &box_sprite);
+    var objs = [_]lvl.Object{
+        makeTestObject(115, 100, &box_sprite, &normal_data),
+        makeTestObject(84, 100, &junk_sprite, &normal_data),
+    };
+    try std.testing.expectEqual(&objs[1], findGrabObject(&player_left, &objs));
+
+    // Two items in front (facing right): slot 0 is farther (16 px) than slot 1 (8 px)
+    const player_right = makeTestSprite(100, 100, false, &box_sprite);
+    var front_objs = [_]lvl.Object{
+        makeTestObject(116, 100, &box_sprite, &normal_data),
+        makeTestObject(108, 100, &junk_sprite, &normal_data),
+    };
+    try std.testing.expectEqual(&front_objs[1], findGrabObject(&player_right, &front_objs));
+
+    // Item standing directly under player's feet is not grabbable
+    const on_top = makeTestSprite(100, 76, false, &box_sprite);
+    var below = [_]lvl.Object{
+        makeTestObject(100, 100, &box_sprite, &normal_data),
+    };
+    try std.testing.expectEqual(@as(?*lvl.Object, null), findGrabObject(&on_top, &below));
+}
+
+test "incoming gravity object can be grabbed from slightly behind unless an item is in front" {
+    const ball_sprite = lvl.SpriteData{ .width = 16, .height = 16, .collwidth = 16, .collheight = 16, .refwidth = 8, .refheight = 16 };
+    var gravity_data = lvl.ObjectData{ .gravity = true };
+    var normal_data = lvl.ObjectData{};
+
+    // Player facing right: objects coming from the front move left (speed_x < 0)
+    const player_right = makeTestSprite(100, 100, false, &ball_sprite);
+
+    // Stationary gravity object 12 px behind is out of reach
+    var objs = [_]lvl.Object{
+        makeTestObject(88, 100, &ball_sprite, &gravity_data),
+    };
+    try std.testing.expectEqual(@as(?*lvl.Object, null), findGrabObject(&player_right, &objs));
+
+    // Moving right (from behind, not from front) is out of reach
+    objs[0].sprite.speed_x = 32;
+    try std.testing.expectEqual(@as(?*lvl.Object, null), findGrabObject(&player_right, &objs));
+
+    // Moving left (from front, passing behind player) is grabbable
+    objs[0].sprite.speed_x = -32;
+    try std.testing.expectEqual(&objs[0], findGrabObject(&player_right, &objs));
+
+    // Non-gravity object moving from front does not get the extra reach
+    var non_gravity = [_]lvl.Object{
+        makeTestObject(88, 100, &ball_sprite, &normal_data),
+    };
+    non_gravity[0].sprite.speed_x = -32;
+    try std.testing.expectEqual(@as(?*lvl.Object, null), findGrabObject(&player_right, &non_gravity));
+
+    // Player facing left: object coming from the front moves right (speed_x > 0)
+    const player_left = makeTestSprite(100, 100, true, &ball_sprite);
+    var left_objs = [_]lvl.Object{
+        makeTestObject(112, 100, &ball_sprite, &gravity_data),
+    };
+    left_objs[0].sprite.speed_x = 32;
+    try std.testing.expectEqual(&left_objs[0], findGrabObject(&player_left, &left_objs));
+
+    // An item in front still beats an incoming gravity object behind
+    var both = [_]lvl.Object{
+        objs[0],
+        makeTestObject(115, 100, &ball_sprite, &normal_data),
+    };
+    try std.testing.expectEqual(&both[1], findGrabObject(&player_right, &both));
 }
