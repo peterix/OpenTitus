@@ -31,7 +31,7 @@ jobs:
         name: Linux and Windows
         steps:
             - name: Checkout
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
 
             - name: Install zig
               uses: mlugg/setup-zig@v2
@@ -47,7 +47,7 @@ jobs:
             - name: Create Release Archive
               run: zip -r OpenTitus-${{ needs.version.outputs.version }}.zip OpenTitus
 
-            - uses: actions/upload-artifact@v4
+            - uses: actions/upload-artifact@v7
               with:
                   name: OpenTitus-${{ needs.version.outputs.version }}
                   path: OpenTitus-${{ needs.version.outputs.version }}.zip
@@ -58,7 +58,7 @@ jobs:
         name: macOS
         steps:
             - name: Checkout
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
 
             - name: Install zig
               uses: mlugg/setup-zig@v2
@@ -74,7 +74,7 @@ jobs:
             - name: Create Release Archive
               run: zip -r OpenTitus-${{ needs.version.outputs.version }}-macos.zip OpenTitus
 
-            - uses: actions/upload-artifact@v4
+            - uses: actions/upload-artifact@v7
               with:
                   name: OpenTitus-${{ needs.version.outputs.version }}-macos
                   path: OpenTitus-${{ needs.version.outputs.version }}-macos.zip
@@ -87,12 +87,12 @@ jobs:
         permissions:
             contents: write
         steps:
-            - uses: actions/download-artifact@v4
+            - uses: actions/download-artifact@v8
               with:
                   merge-multiple: true
 
             - name: Release
-              uses: softprops/action-gh-release@v2
+              uses: softprops/action-gh-release@v3
               with:
                   files: |
                       OpenTitus-${{ needs.version.outputs.version }}.zip
