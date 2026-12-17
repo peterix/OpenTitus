@@ -166,8 +166,10 @@ pub fn setScaler(new_scaler: scaler.Scaler) void {
 }
 
 pub fn window_init() !void {
-    // Resizable even when starting in fullscreen, the window keeps its flags when switching to windowed mode
-    var windowflags: u32 = SDL.WINDOW_RESIZABLE | SDL.WINDOW_OPENGL;
+    // Resizable even when starting in fullscreen, the window keeps its flags when switching to windowed mode.
+    // Start hidden and without a graphics API flag so SDL_CreateRenderer can configure the window in place
+    // instead of tearing down and recreating a mapped window (notably on Wayland).
+    var windowflags: u64 = SDL.WINDOW_RESIZABLE | SDL.WINDOW_HIDDEN;
     const w: c_int = game.settings.window_width;
     const h: c_int = game.settings.window_height;
     if (game.settings.fullscreen) {
@@ -196,6 +198,10 @@ pub fn window_init() !void {
             return error.CannotLoadIcon;
         }
         _ = SDL.setWindowIcon(window, icon);
+    }
+    errdefer {
+        SDL.destroySurface(icon);
+        icon = null;
     }
 
     renderer = SDL.createRenderer(window, null);
@@ -228,6 +234,8 @@ pub fn window_init() !void {
     if (!SDL.setRenderDrawColor(renderer, 0, 0, 0, 255)) {
         return WindowError.Other;
     }
+
+    _ = SDL.showWindow(window);
 }
 
 pub fn window_deinit() void {

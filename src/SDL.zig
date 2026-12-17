@@ -70,6 +70,7 @@ pub const KMOD_CTRL = This.SDL_KMOD_CTRL;
 // Window creation flags
 pub const WINDOW_OPENGL = This.SDL_WINDOW_OPENGL;
 pub const WINDOW_FULLSCREEN = This.SDL_WINDOW_FULLSCREEN;
+pub const WINDOW_HIDDEN = This.SDL_WINDOW_HIDDEN;
 pub const WINDOW_RESIZABLE = This.SDL_WINDOW_RESIZABLE;
 
 pub const WINDOWPOS_UNDEFINED = This.SDL_WINDOWPOS_UNDEFINED;
@@ -325,6 +326,7 @@ pub fn getModState() Keymod {
 // Window and final render
 
 pub const createWindow = This.SDL_CreateWindow;
+pub const showWindow = This.SDL_ShowWindow;
 pub const destroyWindow = This.SDL_DestroyWindow;
 
 pub fn setWindowMinimumSize(window: ?*Window, min_w: c_int, min_h: c_int) bool {
