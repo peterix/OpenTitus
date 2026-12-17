@@ -105,17 +105,6 @@ pub fn scaleRect(rect: SDL.Rect) SDL.Rect {
     };
 }
 
-/// Blit a 1x logical-coordinate surface onto `window.screen`, scaling to the active screen scale.
-pub fn blitLogical(surface: *SDL.Surface, src: ?*const SDL.Rect, dest: ?*const SDL.Rect) void {
-    const dst_surface = screen orelse return;
-    if (dest) |d| {
-        var scaled = scaleRect(d.*);
-        _ = SDL.blitSurfaceScaled(surface, src, dst_surface, &scaled, SDL.SCALEMODE_NEAREST);
-    } else {
-        _ = SDL.blitSurfaceScaled(surface, src, dst_surface, null, SDL.SCALEMODE_NEAREST);
-    }
-}
-
 /// Blit a full-screen surface (at any resolution) across the entire `window.screen`.
 pub fn blitFull(surface: *SDL.Surface) void {
     const dst_surface = screen orelse return;
@@ -143,13 +132,7 @@ fn recreateScreenSurface() !void {
         return WindowError.Other;
     }
 
-    const scale_mode: SDL.ScaleMode = if (current_scaler == .Off)
-        SDL.SCALEMODE_NEAREST
-    else if (current_scaler.isSmooth())
-        SDL.SCALEMODE_LINEAR
-    else
-        SDL.SCALEMODE_PIXELART;
-    _ = SDL.setTextureScaleMode(new_texture, scale_mode);
+    _ = SDL.setTextureScaleMode(new_texture, SDL.SCALEMODE_PIXELART);
 
     const new_black = SDL.mapSurfaceRGB(new_screen, 0, 0, 0);
     if (screen) |old_screen| {
