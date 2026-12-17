@@ -29,6 +29,7 @@ const SDL = @import("../SDL.zig");
 const fonts = @import("fonts.zig");
 const window = @import("../window.zig");
 const audio = @import("../audio/audio.zig");
+const scaler = @import("../scaler.zig");
 
 const events = @import("../events.zig");
 
@@ -162,7 +163,7 @@ const grey_colors: []const Color = &.{
 };
 
 fn line(x: i16, y: i16, width: u16, colors: []const Color, index: usize) void {
-    var bar = SDL.Rect{ .x = x, .y = y, .w = width, .h = 1 };
+    var bar = window.scaleRect(.{ .x = x, .y = y, .w = width, .h = 1 });
     const color = SDL.mapSurfaceRGB(window.screen, colors[index].r, colors[index].g, colors[index].b);
     _ = SDL.fillSurfaceRect(window.screen.?, &bar, color);
 }
@@ -237,11 +238,13 @@ const Row = enum {
     Volume,
     Rumble,
     Status,
+    Scaler,
     Fullscreen,
 };
 
 const rows = std.enums.values(Row);
 const audio_backends = std.enums.values(audio.BackendType);
+const scalers = std.enums.values(scaler.Scaler);
 
 pub fn optionsMenu(menu_context: *MenuContext) ?c_int {
     var selected: usize = 0;
@@ -296,6 +299,10 @@ pub fn optionsMenu(menu_context: *MenuContext) ?c_int {
                 .Status => {
                     label("Status", y, is_selected);
                     toggle(hud.isEnabled(), y, is_selected, input_state.action, hud.setEnabled);
+                },
+                .Scaler => {
+                    label("Scaler", y, is_selected);
+                    choice(scaler.Scaler, scalers, window.getScaler(), y, is_selected, input_state.action, window.setScaler);
                 },
                 .Fullscreen => {
                     label("Fullscreen", y, is_selected);

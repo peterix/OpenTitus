@@ -59,30 +59,36 @@ const Card = struct {
     fn init(io: std.Io, allocator: std.mem.Allocator, game_type: data.GameType) !Card {
         const constants = data.constantsFor(game_type);
         const format = SDL.getWindowPixelFormat(window.window);
+        const active_scaler = window.getScaler();
+        const s = window.getScale();
         const logo = logoRect(game_type);
         const logo_height: c_int = @divTrunc(logo.h * card_width, logo.w);
 
-        const surface = SDL.createSurface(card_width, art_height + 2 + logo_height, format) orelse return error.OutOfMemory;
+        const surface = SDL.createSurface(card_width * s, (art_height + 2 + logo_height) * s, format) orelse return error.OutOfMemory;
         errdefer SDL.destroySurface(surface);
         _ = SDL.fillSurfaceRect(surface, null, SDL.mapSurfaceRGB(surface, 0, 0, 0));
 
         if (constants.intro) |file| {
             var art = try loadPicture(io, allocator, file);
             defer art.deinit();
+            const scaled_art = try image.scaleSurface(art.value, active_scaler, .clamp, null, allocator);
+            defer SDL.destroySurface(scaled_art);
             // Halve it first, scaling down a lot in one go skips over pixels instead of averaging them
-            const half = SDL.createSurface(160, 100, format) orelse return error.OutOfMemory;
+            const half = SDL.createSurface(160 * s, 100 * s, format) orelse return error.OutOfMemory;
             defer SDL.destroySurface(half);
-            var half_rect = SDL.Rect{ .x = 0, .y = 0, .w = 160, .h = 100 };
-            _ = SDL.blitSurfaceScaled(art.value, null, half, &half_rect, SDL.SCALEMODE_LINEAR);
-            var dest = SDL.Rect{ .x = 0, .y = 0, .w = card_width, .h = art_height };
+            var half_rect = SDL.Rect{ .x = 0, .y = 0, .w = 160 * s, .h = 100 * s };
+            _ = SDL.blitSurfaceScaled(scaled_art, null, half, &half_rect, SDL.SCALEMODE_LINEAR);
+            var dest = SDL.Rect{ .x = 0, .y = 0, .w = card_width * s, .h = art_height * s };
             _ = SDL.blitSurfaceScaled(half, null, surface, &dest, SDL.SCALEMODE_LINEAR);
         }
         if (constants.menu) |file| {
             var menu_picture = try loadPicture(io, allocator, file);
             defer menu_picture.deinit();
-            var source = logo;
-            var dest = SDL.Rect{ .x = 0, .y = art_height + 2, .w = card_width, .h = logo_height };
-            _ = SDL.blitSurfaceScaled(menu_picture.value, &source, surface, &dest, SDL.SCALEMODE_LINEAR);
+            const scaled_menu = try image.scaleSurface(menu_picture.value, active_scaler, .clamp, null, allocator);
+            defer SDL.destroySurface(scaled_menu);
+            var source = window.scaleRect(logo);
+            var dest = SDL.Rect{ .x = 0, .y = (art_height + 2) * s, .w = card_width * s, .h = logo_height * s };
+            _ = SDL.blitSurfaceScaled(scaled_menu, &source, surface, &dest, SDL.SCALEMODE_LINEAR);
         }
         return .{ .game_type = game_type, .surface = surface };
     }
@@ -93,14 +99,15 @@ const Card = struct {
 
     fn draw(self: *const Card, x: c_int, selected: bool) void {
         const screen = window.screen.?;
+        const s = window.getScale();
         if (selected) {
-            var frame = SDL.Rect{ .x = x - 2, .y = cards_y - 2, .w = self.surface.w + 4, .h = self.surface.h + 4 };
+            var frame = SDL.Rect{ .x = (x - 2) * s, .y = (cards_y - 2) * s, .w = self.surface.w + 4 * s, .h = self.surface.h + 4 * s };
             _ = SDL.fillSurfaceRect(screen, &frame, SDL.mapSurfaceRGB(screen, 0xd0, 0xb0, 0x00));
             _ = SDL.setSurfaceColorMod(self.surface, 255, 255, 255);
         } else {
             _ = SDL.setSurfaceColorMod(self.surface, 96, 96, 96);
         }
-        var dest = SDL.Rect{ .x = x, .y = cards_y, .w = self.surface.w, .h = self.surface.h };
+        var dest = SDL.Rect{ .x = x * s, .y = cards_y * s, .w = self.surface.w, .h = self.surface.h };
         _ = SDL.blitSurface(self.surface, null, screen, &dest);
     }
 };
@@ -207,7 +214,7 @@ fn textMenu() data.GameType {
         var y: i16 = 40;
         fonts.Gold.render_center("Select Game", y, .{ .transparent = true });
         y += 12;
-        const bar = SDL.Rect{ .x = 160 - title_width / 2, .y = y, .w = title_width, .h = 1 };
+        const bar = window.scaleRect(.{ .x = 160 - title_width / 2, .y = y, .w = title_width, .h = 1 });
         _ = SDL.fillSurfaceRect(window.screen.?, &bar, SDL.mapSurfaceRGB(window.screen, 0xd0, 0xb0, 0x00));
         y += 27;
         for (menu_entries, 0..) |entry, i| {

@@ -29,6 +29,7 @@ const sqz = @import("../sqz.zig");
 const SDL = @import("../SDL.zig");
 const window = @import("../window.zig");
 const input = @import("../input.zig");
+const scaler = @import("../scaler.zig");
 
 pub const ManagedSurface = struct {
     value: *SDL.Surface,
@@ -158,6 +159,67 @@ pub fn loadImage(data: []const u8, format: ImageFormat, allocator: std.mem.Alloc
     return ManagedSurface{ .value = try SDL.convertSurface(surface, SDL.getWindowPixelFormat(window.window)) };
 }
 
+/// Scale an SDL surface with the given 2D pixel-art scaler.
+/// If `color_key` is set (as `0x00RRGGBB`), matching RGB pixels become fully transparent (`0x00000000`)
+/// and the returned surface is `ARGB8888` with `BLENDMODE_BLEND`.
+/// Otherwise all pixels are treated as opaque (`a = 255`) and converted to the window pixel format.
+pub fn scaleSurface(
+    src: *SDL.Surface,
+    algo: scaler.Scaler,
+    edge_mode: scaler.EdgeMode,
+    color_key: ?u32,
+    allocator: std.mem.Allocator,
+) !*SDL.Surface {
+    const target_format = SDL.getWindowPixelFormat(window.window);
+    if (algo == .Off and color_key == null) {
+        const converted = try SDL.convertSurface(src, target_format);
+        _ = SDL.setSurfaceBlendMode(converted, SDL.BLENDMODE_NONE);
+        return converted;
+    }
+
+    const argb_src = try SDL.convertSurface(src, SDL.PIXELFORMAT_ARGB8888);
+    defer SDL.destroySurface(argb_src);
+
+    const w: usize = @intCast(argb_src.w);
+    const h: usize = @intCast(argb_src.h);
+    const src_stride: usize = @intCast(@divExact(argb_src.pitch, 4));
+    const src_ptr: [*]const u32 = @ptrCast(@alignCast(argb_src.pixels));
+
+    const src_packed = try allocator.alloc(u32, w * h);
+    defer allocator.free(src_packed);
+
+    for (0..h) |y| {
+        const row = src_ptr + y * src_stride;
+        for (0..w) |x| {
+            const p = row[x];
+            if (color_key) |key| {
+                src_packed[y * w + x] = if ((p & 0x00FFFFFF) == key) 0x00000000 else (p | 0xFF000000);
+            } else {
+                src_packed[y * w + x] = p | 0xFF000000;
+            }
+        }
+    }
+
+    const factor: usize = algo.factor();
+    const dst_argb = SDL.createSurface(@intCast(w * factor), @intCast(h * factor), SDL.PIXELFORMAT_ARGB8888);
+    if (dst_argb == null) return error.Failed;
+    errdefer SDL.destroySurface(dst_argb);
+
+    const dst_stride: usize = @intCast(@divExact(dst_argb.*.pitch, 4));
+    const dst_ptr: [*]u32 = @ptrCast(@alignCast(dst_argb.*.pixels));
+    try scaler.scale(algo, src_packed, w, h, dst_ptr[0 .. h * factor * dst_stride], dst_stride, edge_mode, allocator);
+
+    if (color_key != null) {
+        _ = SDL.setSurfaceBlendMode(dst_argb, SDL.BLENDMODE_BLEND);
+        return dst_argb;
+    }
+
+    defer SDL.destroySurface(dst_argb);
+    const converted = try SDL.convertSurface(dst_argb, target_format);
+    _ = SDL.setSurfaceBlendMode(converted, SDL.BLENDMODE_NONE);
+    return converted;
+}
+
 pub const DisplayMode = enum(c_int) {
     FadeInFadeOut = 0,
     FadeOut = 1,
@@ -169,7 +231,8 @@ pub fn viewImageFile(io: std.Io, file: ImageFile, display_mode: DisplayMode, del
     const image_data = try sqz.unSQZ(io, file.filename, allocator);
     var image_memory = try loadImage(image_data, file.format, allocator);
     defer image_memory.deinit();
-    const image_surface = image_memory.value;
+    const image_surface = try scaleSurface(image_memory.value, window.getScaler(), .clamp, null, allocator);
+    defer SDL.destroySurface(image_surface);
     var src = SDL.Rect{
         .x = 0,
         .y = 0,

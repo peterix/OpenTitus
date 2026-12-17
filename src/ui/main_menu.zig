@@ -42,6 +42,7 @@ const level_select = @import("level_select.zig");
 const credits = @import("credits.zig");
 const game = @import("../game.zig");
 const game_state = @import("../game_state.zig");
+const scaler = @import("../scaler.zig");
 
 /// What the player chose to play
 pub const Choice = union(enum) {
@@ -117,37 +118,45 @@ const moktar_layout: Layout = .{
 };
 
 fn loadBitmap(bitmap: []const u8) !*SDL.Surface {
-    const loaded = SDL.loadBMP_IO(SDL.IOFromMem(@constCast(bitmap.ptr), bitmap.len), true) orelse return error.CannotLoadBitmap;
-    defer SDL.destroySurface(loaded);
-    return SDL.convertSurface(loaded, SDL.getWindowPixelFormat(window.window));
+    return SDL.loadBMP_IO(SDL.IOFromMem(@constCast(bitmap.ptr), bitmap.len), true) orelse return error.CannotLoadBitmap;
 }
 
-/// The menu: the original image with our items on it
+/// The menu: the original image with our items on it, upscaled with the active 2D scaler
 const MenuImage = struct {
     base: *SDL.Surface,
     cursor: *SDL.Surface,
     layout: *const Layout,
+    built_scaler: scaler.Scaler,
 
-    fn init(original: *SDL.Surface, can_continue: bool) !MenuImage {
+    fn init(original: *SDL.Surface, can_continue: bool, allocator: std.mem.Allocator) !MenuImage {
         const layout: *const Layout = if (data.game == .Moktar) &moktar_layout else &titus_layout;
+        const active_scaler = window.getScaler();
+        const s: c_int = @intCast(active_scaler.factor());
 
-        const base = try SDL.duplicateSurface(original);
+        const cleared = try SDL.duplicateSurface(original);
+        defer SDL.destroySurface(cleared);
+        _ = SDL.fillSurfaceRect(cleared, &layout.clear, SDL.mapSurfaceRGB(cleared, 0, 0, 0));
+
+        const base = try image.scaleSurface(cleared, active_scaler, .clamp, null, allocator);
         errdefer SDL.destroySurface(base);
-        _ = SDL.fillSurfaceRect(base, &layout.clear, SDL.mapSurfaceRGB(base, 0, 0, 0));
+
         if (layout.panel) |panel_bitmap| {
-            const panel = try loadBitmap(panel_bitmap);
+            const raw_panel = try loadBitmap(panel_bitmap);
+            defer SDL.destroySurface(raw_panel);
+            const panel = try image.scaleSurface(raw_panel, active_scaler, .clamp, null, allocator);
             defer SDL.destroySurface(panel);
-            var dest = SDL.Rect{ .x = layout.panel_x, .y = layout.panel_y, .w = panel.w, .h = panel.h };
+            var dest = SDL.Rect{ .x = layout.panel_x * s, .y = layout.panel_y * s, .w = panel.w, .h = panel.h };
             _ = SDL.blitSurface(panel, null, base, &dest);
         }
         for (menu_items, 0..) |item, i| {
             const y = layout.text_y + @as(c_int, @intCast(i)) * line_height;
-            layout.font.renderOn(base, item.label(can_continue), layout.text_x, y, layout.font_options);
+            layout.font.renderOnScaled(base, item.label(can_continue), layout.text_x, y, layout.font_options, active_scaler);
         }
 
-        const cursor = try loadBitmap(layout.cursor);
-        _ = SDL.setSurfaceColorKey(cursor, true, SDL.mapSurfaceRGB(cursor, 255, 0, 255));
-        return .{ .base = base, .cursor = cursor, .layout = layout };
+        const raw_cursor = try loadBitmap(layout.cursor);
+        defer SDL.destroySurface(raw_cursor);
+        const cursor = try image.scaleSurface(raw_cursor, active_scaler, .transparent, 0x00FF00FF, allocator);
+        return .{ .base = base, .cursor = cursor, .layout = layout, .built_scaler = active_scaler };
     }
 
     fn deinit(self: *MenuImage) void {
@@ -157,10 +166,11 @@ const MenuImage = struct {
 
     /// Draw the menu with the marker next to the selected item
     fn draw(self: *const MenuImage, target: *SDL.Surface, selection: usize) void {
+        const s: c_int = @intCast(self.built_scaler.factor());
         _ = SDL.blitSurface(self.base, null, target, null);
         var dest = SDL.Rect{
-            .x = self.layout.text_x + self.layout.cursor_dx,
-            .y = self.layout.text_y + @as(c_int, @intCast(selection)) * line_height + self.layout.cursor_dy,
+            .x = (self.layout.text_x + self.layout.cursor_dx) * s,
+            .y = (self.layout.text_y + @as(c_int, @intCast(selection)) * line_height + self.layout.cursor_dy) * s,
             .w = self.cursor.w,
             .h = self.cursor.h,
         };
@@ -187,11 +197,11 @@ pub fn view_menu(io: std.Io, file: ImageFile, allocator: std.mem.Allocator) !?Ch
     var image_memory = try image.loadImage(menudata, file.format, allocator);
     defer image_memory.deinit();
 
-    var menu_image = try MenuImage.init(image_memory.value, saved_game != null);
+    var menu_image = try MenuImage.init(image_memory.value, saved_game != null, allocator);
     defer menu_image.deinit();
 
     // The menu with the cursor
-    const frame = try SDL.duplicateSurface(menu_image.base);
+    var frame = try SDL.duplicateSurface(menu_image.base);
     defer SDL.destroySurface(frame);
 
     // FIXME: move to render.zig
@@ -219,7 +229,7 @@ pub fn view_menu(io: std.Io, file: ImageFile, allocator: std.mem.Allocator) !?Ch
         // FIXME: handle errors?
         _ = SDL.setSurfaceBlendMode(frame, SDL.BLENDMODE_BLEND);
         _ = SDL.setSurfaceAlphaMod(frame, @truncate(image_alpha));
-        _ = SDL.blitSurface(frame, null, window.screen, null);
+        window.blitFull(frame);
         window.window_render();
         SDL.delay(16);
     }
@@ -281,6 +291,18 @@ pub fn view_menu(io: std.Io, file: ImageFile, allocator: std.mem.Allocator) !?Ch
                                 return null;
                             }
                         }
+                        if (menu_image.built_scaler != window.getScaler()) {
+                            const rebuilt = try MenuImage.init(image_memory.value, saved_game != null, allocator);
+                            errdefer {
+                                var r = rebuilt;
+                                r.deinit();
+                            }
+                            const new_frame = try SDL.duplicateSurface(rebuilt.base);
+                            menu_image.deinit();
+                            SDL.destroySurface(frame);
+                            menu_image = rebuilt;
+                            frame = new_frame;
+                        }
                     },
                     .Quit => {
                         return null;
@@ -292,7 +314,7 @@ pub fn view_menu(io: std.Io, file: ImageFile, allocator: std.mem.Allocator) !?Ch
 
         window.window_clear(null);
         menu_image.draw(frame, selection);
-        _ = SDL.blitSurface(frame, null, window.screen, null);
+        window.blitFull(frame);
         window.window_render();
         SDL.delay(16);
     }

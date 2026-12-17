@@ -160,7 +160,7 @@ pub fn levelSelect(menu_context: *MenuContext, allocator: std.mem.Allocator) !Re
 
 fn renderList(entries: []const Entry, selection: usize, scroll_position: i32) void {
     const screen = window.screen.?;
-    const clip = SDL.Rect{ .x = 0, .y = list_top, .w = 320, .h = list_height };
+    const clip = window.scaleRect(.{ .x = 0, .y = list_top, .w = 320, .h = list_height });
     _ = SDL.setSurfaceClipRect(screen, &clip);
     defer _ = SDL.setSurfaceClipRect(screen, null);
 

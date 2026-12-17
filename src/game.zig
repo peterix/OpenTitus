@@ -50,6 +50,11 @@ comptime {
     refAllDecls(gameMenu);
 }
 
+const scaler = @import("scaler.zig");
+comptime {
+    refAllDecls(scaler);
+}
+
 const fonts = @import("ui/fonts.zig");
 const image = @import("ui/image.zig");
 const ImageFile = image.ImageFile;
@@ -142,6 +147,9 @@ fn pickGame(available: data.GamesAvailable, requested: ?data.GameType) ?data.Gam
 }
 
 fn runReplay(frames: usize, requested_game: ?data.GameType) !u8 {
+    // Keep replay fast at 1x regardless of saved user scaler setting
+    window.setScaler(.Off);
+
     const game = pickGame(data.probeGameFiles(io), requested_game) orelse {
         std.log.err("Game files not found for the replay", .{});
         return error.GameDataNotAvailable;

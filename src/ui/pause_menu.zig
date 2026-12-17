@@ -123,7 +123,7 @@ pub fn pauseMenu(context: *ScreenContext) c_int {
         var y: i16 = 40;
         fonts.Gold.render_center("PAUSED", y, .{ .transparent = true });
         y += 12;
-        const bar = SDL.Rect{ .x = 160 - title_width / 2, .y = y, .w = title_width, .h = 1 };
+        const bar = window.scaleRect(.{ .x = 160 - title_width / 2, .y = y, .w = title_width, .h = 1 });
         _ = SDL.fillSurfaceRect(window.screen.?, &bar, SDL.mapSurfaceRGB(window.screen, 0xd0, 0xb0, 0x00));
         y += 27;
         for (menu_entries, 0..) |entry, i| {

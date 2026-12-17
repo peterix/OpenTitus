@@ -84,6 +84,8 @@ fn get_y_offset() i16 {
 }
 
 pub fn render_tiles(level: *lvl.Level) void {
+    level.ensureTilesScaled();
+    const scale = window.getScale();
     const y_offset = get_y_offset();
     var x: i16 = -1;
     while (x < 21) : (x += 1) {
@@ -100,9 +102,12 @@ pub fn render_tiles(level: *lvl.Level) void {
             }
             const tileY = @as(usize, @intCast(checkY));
 
-            var dest: SDL.Rect = undefined;
-            dest.x = x * 16 + globals.g_scroll_px_offset;
-            dest.y = y * 16 + y_offset;
+            var dest = SDL.Rect{
+                .x = (x * 16 + globals.g_scroll_px_offset) * scale,
+                .y = (y * 16 + y_offset) * scale,
+                .w = 16 * scale,
+                .h = 16 * scale,
+            };
             const tile = level.getTile(tileX, tileY);
             const animated_tile = level.tile[tile].animation[globals.tile_anim];
             const surface = level.tile[animated_tile].tiledata;
@@ -138,9 +143,9 @@ pub fn render_sprites(level: *lvl.Level) void {
     if (debug.player_position) {
         const x = level.player.sprite.x - (globals.BITMAP_X * 16) + globals.g_scroll_px_offset;
         const y = level.player.sprite.y - (globals.BITMAP_Y * 16) + get_y_offset();
-        //_ = SDL.writeSurfacePixel(window.screen, 20, 10, 255, 0, 0, 255);
-        if(y >= 0 and x >= 0 and y < window.game_height and x < window.game_width) {
-            _ = SDL.writeSurfacePixel(window.screen, x, y, 255, 0, 0, 255);
+        if (y >= 0 and x >= 0 and y < window.game_height and x < window.game_width) {
+            var dot = window.scaleRect(.{ .x = x, .y = y, .w = 1, .h = 1 });
+            _ = SDL.fillSurfaceRect(window.screen, &dot, SDL.mapSurfaceRGB(window.screen, 255, 0, 0));
         }
         var buf = [_]u8{0} ** 32;
         const bytes = std.fmt.bufPrint(&buf, "{d},{d}", .{level.player.sprite.x >> 4, level.player.sprite.y >> 4}) catch {
@@ -174,31 +179,36 @@ fn render_sprite(spr: *allowzero lvl.Sprite) void {
     }
     spr.visible = false;
 
-    var dest: SDL.Rect = undefined;
-    if (!spr.flipped) {
+    const logical_x: c_int = if (!spr.flipped)
         // FIXME: crash in final level!
-        dest.x = spr.x - spr.spritedata.?.refwidth - (globals.BITMAP_X * 16) + globals.g_scroll_px_offset;
-    } else {
-        dest.x = spr.x + spr.spritedata.?.refwidth - spr.spritedata.?.width - (globals.BITMAP_X * 16) + globals.g_scroll_px_offset;
-    }
+        spr.x - spr.spritedata.?.refwidth - (globals.BITMAP_X * 16) + globals.g_scroll_px_offset
+    else
+        spr.x + spr.spritedata.?.refwidth - spr.spritedata.?.width - (globals.BITMAP_X * 16) + globals.g_scroll_px_offset;
 
     const sprite_offset: i16 = 0 - (@as(i16, spr.spritedata.?.refheight) - spr.spritedata.?.height);
-    dest.y = spr.y + sprite_offset - spr.spritedata.?.height + 1 - (globals.BITMAP_Y * 16) + get_y_offset();
+    const logical_y: c_int = spr.y + sprite_offset - spr.spritedata.?.height + 1 - (globals.BITMAP_Y * 16) + get_y_offset();
 
-    if ((dest.x >= globals.screen_width * 16) or //Right for the screen
-        (dest.x + spr.spritedata.?.width < 0) or //Left for the screen
-        (dest.y + spr.spritedata.?.height < 0) or //Above the screen
-        (dest.y >= window.game_height)) //Below the screen
+    if ((logical_x >= globals.screen_width * 16) or //Right for the screen
+        (logical_x + spr.spritedata.?.width < 0) or //Left for the screen
+        (logical_y + spr.spritedata.?.height < 0) or //Above the screen
+        (logical_y >= window.game_height)) //Below the screen
     {
         return;
     }
 
+    const scale = window.getScale();
     const image = sprites.sprite_cache.getSprite(.{
         .number = spr.*.number,
         .flip = spr.*.flipped,
-        .flash = (spr.*.flash or (spr.*.invincibility_frames / 4) % 2 == 1) ,
+        .flash = (spr.*.flash or (spr.*.invincibility_frames / 4) % 2 == 1),
     }) catch {
-        _ = SDL.fillSurfaceRect(window.screen, &dest, SDL.mapSurfaceRGB(window.screen, 255, 180, 128));
+        var fallback = window.scaleRect(.{
+            .x = logical_x,
+            .y = logical_y,
+            .w = spr.spritedata.?.width,
+            .h = spr.spritedata.?.height,
+        });
+        _ = SDL.fillSurfaceRect(window.screen, &fallback, SDL.mapSurfaceRGB(window.screen, 255, 180, 128));
         spr.visible = true;
         spr.flash = false;
         return;
@@ -207,6 +217,12 @@ fn render_sprite(spr: *allowzero lvl.Sprite) void {
     var src = SDL.Rect{
         .x = 0,
         .y = 0,
+        .w = image.w,
+        .h = image.h,
+    };
+    var dest = SDL.Rect{
+        .x = logical_x * scale,
+        .y = logical_y * scale,
         .w = image.w,
         .h = image.h,
     };
@@ -231,12 +247,12 @@ pub fn render_health_bars(level: *lvl.Level) void {
 
     //render big bars (4px*16px, spacing 4px)
     for (0..level.player.hp) |_| {
-        const dest = SDL.Rect{
+        const dest = window.scaleRect(.{
             .x = offset,
             .y = 9,
             .w = 4,
             .h = 16,
-        };
+        });
 
         _ = SDL.fillSurfaceRect(window.screen, &dest, white);
         offset += 8;
@@ -244,12 +260,12 @@ pub fn render_health_bars(level: *lvl.Level) void {
 
     //render small bars (4px*4px, spacing 4px)
     for (0..@as(usize, globals.MAXIMUM_ENERGY) - level.player.hp) |_| {
-        const dest = SDL.Rect{
+        const dest = window.scaleRect(.{
             .x = offset,
             .y = 15,
             .w = 4,
             .h = 3,
-        };
+        });
         _ = SDL.fillSurfaceRect(window.screen, &dest, white);
         offset += 8;
     }
@@ -261,8 +277,8 @@ pub fn fadeout() void {
     var rect = SDL.Rect{
         .x = 0,
         .y = 0,
-        .w = window.game_width,
-        .h = window.game_height,
+        .w = window.screen.?.w,
+        .h = window.screen.?.h,
     };
 
     const image = SDL.convertSurface(window.screen.?, window.screen.?.format) catch {

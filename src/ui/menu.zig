@@ -13,7 +13,7 @@ pub const MenuContext = struct {
     /// Render the background - should be the first thing a menu renderer calls
     pub fn renderBackground(self: *MenuContext) void {
         window.window_clear(null);
-        _ = SDL.blitSurface(self.background_image, null, window.screen, null);
+        window.blitFull(self.background_image);
     }
 
     /// Render the menu title with a line under it, returns the y coordinate under the line
@@ -24,7 +24,7 @@ pub const MenuContext = struct {
         var y: i16 = 8;
         fonts.Gold.render_center(title, y, options);
         y += 12;
-        const bar = SDL.Rect{ .x = 160 - title_width / 2, .y = y, .w = title_width, .h = 1 };
+        const bar = window.scaleRect(.{ .x = 160 - title_width / 2, .y = y, .w = title_width, .h = 1 });
         _ = SDL.fillSurfaceRect(window.screen.?, &bar, SDL.mapSurfaceRGB(window.screen, 0xd0, 0xb0, 0x00));
         return y + 1;
     }

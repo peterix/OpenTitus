@@ -5,6 +5,8 @@ const globals = @import("globals.zig");
 const sprites = @import("sprites.zig");
 const audio = @import("audio/audio.zig");
 const input = @import("input.zig");
+const window = @import("window.zig");
+const scaler = @import("scaler.zig");
 const AudioTrack = audio.AudioTrack;
 
 // TODO: split the original level representation:
@@ -250,6 +252,8 @@ pub const CeilingType = enum(u8) {
 
 pub const Tile = struct {
     tiledata: *SDL.Surface,
+    /// Original 16x16 4-bit planar tile data, kept so tiles can be re-scaled when the scaler changes
+    raw: [128]u8,
     animation: [3]u8, // Index to animation tiles
     horizflag: WallType,
     floorflag: FloorType,
@@ -290,7 +294,20 @@ pub const Level = struct {
     tickcount: usize,
 
     tilemap: []u8,
+    tile_scaler: scaler.Scaler,
     music: AudioTrack,
+
+    /// Re-scale the level's tiles if the active scaler changed since they were built.
+    pub fn ensureTilesScaled(self: *Level) void {
+        const active = window.getScaler();
+        if (self.tile_scaler == active) return;
+        for (0..256) |i| {
+            const scaled = sprites.load_tile(&self.tile[i].raw, &data.titus_palette) catch return;
+            SDL.destroySurface(@ptrCast(@alignCast(self.tile[i].tiledata)));
+            self.tile[i].tiledata = scaled;
+        }
+        self.tile_scaler = active;
+    }
 
     pub fn getTile(self: *const Level, x: usize, y: usize) u8 {
         if (x >= self.width or y >= self.height) {
@@ -518,9 +535,11 @@ pub fn loadlevel(
 
     const other_data: *const StaticData = @ptrCast(@alignCast(leveldata[leveldata.len - 35828 ..]));
     {
+        level.tile_scaler = window.getScaler();
         var j: usize = 256; //j is used for "last tile with animation flag"
         for (0..256) |i| {
-            level.tile[i].tiledata = @ptrCast(try sprites.load_tile(&other_data.tile_images[i].data, &data.titus_palette));
+            level.tile[i].raw = other_data.tile_images[i].data;
+            level.tile[i].tiledata = @ptrCast(try sprites.load_tile(&level.tile[i].raw, &data.titus_palette));
             level.tile[i].horizflag = @enumFromInt(other_data.horiz_flags[i]);
             level.tile[i].floorflag = @enumFromInt(other_data.floor_flags[i]);
             level.tile[i].ceilflag = @enumFromInt(other_data.ceil_flags[i].ceil);

@@ -33,6 +33,7 @@ const ManagedJSON = json.ManagedJSON;
 const JsonList = json.JsonList;
 const audio = @import("audio/audio.zig");
 const BackendType = audio.BackendType;
+const scaler = @import("scaler.zig");
 const input = @import("input.zig");
 const Allocator = std.mem.Allocator;
 
@@ -51,6 +52,7 @@ pub const Settings = extern struct {
     rumble: u8 = 8, // 0 = off, 16 = max
     /// Lives, energy and extra bonus always on screen, instead of the energy showing up when it changes
     status_display: bool = true,
+    scaler: scaler.Scaler = .Off,
     seen_intro: bool = false,
 
     pub fn make_new(allocator: Allocator, io: std.Io) !ManagedJSON(Settings) {

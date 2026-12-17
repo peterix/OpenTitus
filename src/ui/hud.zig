@@ -94,33 +94,34 @@ fn renderEnergy(screen: *SDL.Surface, level: *lvl.Level, x: c_int) void {
     const step = segment_width + segment_spacing;
     // Level with the middle of the text next to it
     const y = textY() + (text_height - segment_height) / 2;
-    var backdrop = SDL.Rect{
+    var backdrop = window.scaleRect(.{
         .x = x - 1,
         .y = y - 1,
         .w = globals.MAXIMUM_ENERGY * step + 1,
         .h = segment_height + 2,
-    };
+    });
     _ = SDL.fillSurfaceRect(screen, &backdrop, outline);
     for (0..globals.MAXIMUM_ENERGY) |i| {
-        var segment = SDL.Rect{
+        var segment = window.scaleRect(.{
             .x = x + @as(c_int, @intCast(i)) * step,
             .y = y,
             .w = segment_width,
             .h = segment_height,
-        };
+        });
         _ = SDL.fillSurfaceRect(screen, &segment, if (i < level.player.hp) full else empty);
     }
 }
 
 /// Returns where the lives end, room for two digits included so the energy bar doesn't move
 fn renderLives(screen: *SDL.Surface, level: *lvl.Level) c_int {
-    var source = head();
+    const source = head();
     const text_x = margin + source.w + 2;
     const right = text_x + @as(c_int, @intCast(fonts.Gold.metrics("x00", text_options)));
 
     if (sprites.sprite_cache.getSprite(.{ .number = 0, .flip = false, .flash = false })) |image| {
-        var dest = SDL.Rect{ .x = margin, .y = margin + rowHeight() - source.h, .w = source.w, .h = source.h };
-        _ = SDL.blitSurface(image, &source, screen, &dest);
+        var scaled_src = window.scaleRect(source);
+        var dest = window.scaleRect(.{ .x = margin, .y = margin + rowHeight() - source.h, .w = source.w, .h = source.h });
+        _ = SDL.blitSurface(image, &scaled_src, screen, &dest);
     } else |_| {}
 
     var buffer: [16]u8 = undefined;
@@ -140,7 +141,7 @@ fn renderBonus(screen: *SDL.Surface, level: *lvl.Level) void {
     const tile = bonusTile(level) orelse return;
     const animated_tile = level.tile[tile].animation[globals.tile_anim];
     const surface: *SDL.Surface = @ptrCast(@alignCast(level.tile[animated_tile].tiledata));
-    var dest = SDL.Rect{ .x = text_x - tile_size - 2, .y = margin + rowHeight() - tile_size, .w = tile_size, .h = tile_size };
+    var dest = window.scaleRect(.{ .x = text_x - tile_size - 2, .y = margin + rowHeight() - tile_size, .w = tile_size, .h = tile_size });
     _ = SDL.blitSurface(surface, null, screen, &dest);
 }
 

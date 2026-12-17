@@ -29,6 +29,7 @@ const SDL = @import("../SDL.zig");
 
 const window = @import("../window.zig");
 const globals = @import("../globals.zig");
+const scaler = @import("../scaler.zig");
 
 const Character = struct {
     x: u16 = 0,
@@ -41,7 +42,13 @@ const Character = struct {
 };
 
 pub const Font = struct {
+    /// Original 1x ARGB8888 sheet with transparent background
+    source: *SDL.Surface,
+    /// Upscaled ARGB8888 sheet matching `scaled_for`
     sheet: *SDL.Surface,
+    scaled_for: scaler.Scaler,
+    char_w: u16,
+    char_h: u16,
     characters: [256]Character,
     fallback: Character,
 
@@ -60,6 +67,62 @@ pub const Font = struct {
     }
     fn deinit(self: *Font) void {
         SDL.destroySurface(self.sheet);
+        SDL.destroySurface(self.source);
+    }
+
+    fn buildScaledSheet(self: *const Font, algo: scaler.Scaler) !*SDL.Surface {
+        if (algo == .Off) {
+            const copy = try SDL.duplicateSurface(self.source);
+            _ = SDL.setSurfaceBlendMode(copy, SDL.BLENDMODE_BLEND);
+            return copy;
+        }
+
+        const f: usize = algo.factor();
+        const cw: usize = self.char_w;
+        const ch: usize = self.char_h;
+        const out_w: usize = @as(usize, @intCast(self.source.w)) * f;
+        const out_h: usize = @as(usize, @intCast(self.source.h)) * f;
+
+        const scaled = SDL.createSurface(@intCast(out_w), @intCast(out_h), SDL.PIXELFORMAT_ARGB8888);
+        if (scaled == null) return FontError.CannotLoad;
+        errdefer SDL.destroySurface(scaled);
+
+        const src_stride: usize = @intCast(@divExact(self.source.pitch, 4));
+        const src_ptr: [*]const u32 = @ptrCast(@alignCast(self.source.pixels));
+        const dst_stride: usize = @intCast(@divExact(scaled.*.pitch, 4));
+        const dst_ptr: [*]u32 = @ptrCast(@alignCast(scaled.*.pixels));
+        const total_dst = out_h * dst_stride;
+
+        // Scale each glyph cell individually with transparent borders so neighboring glyphs never bleed.
+        var cell_src: [32 * 32]u32 = undefined;
+        std.debug.assert(cw * ch <= cell_src.len);
+
+        for (0..16) |gy| {
+            for (0..16) |gx| {
+                const sx0 = gx * cw;
+                const sy0 = gy * ch;
+                for (0..ch) |y| {
+                    const src_row = src_ptr + (sy0 + y) * src_stride + sx0;
+                    @memcpy(cell_src[y * cw .. (y + 1) * cw], src_row[0..cw]);
+                }
+
+                const dx0 = gx * cw * f;
+                const dy0 = gy * ch * f;
+                const dst_offset = dy0 * dst_stride + dx0;
+                try scaler.scale(algo, cell_src[0 .. cw * ch], cw, ch, dst_ptr[dst_offset..total_dst], dst_stride, .transparent, null);
+            }
+        }
+
+        _ = SDL.setSurfaceBlendMode(scaled, SDL.BLENDMODE_BLEND);
+        return scaled;
+    }
+
+    fn ensureScaled(self: *Font, algo: scaler.Scaler) void {
+        if (self.scaled_for == algo) return;
+        const new_sheet = self.buildScaledSheet(algo) catch return;
+        SDL.destroySurface(self.sheet);
+        self.sheet = new_sheet;
+        self.scaled_for = algo;
     }
 
     pub const RenderOptions = packed struct {
@@ -84,48 +147,67 @@ pub const Font = struct {
     }
 
     pub fn render(self: *Font, text: []const u8, x: c_int, y: c_int, options: RenderOptions) void {
-        self.renderOn(window.screen.?, text, x, y, options);
+        self.renderOnScaled(window.screen.?, text, x, y, options, window.getScaler());
     }
 
-    /// Render text onto any surface
+    /// Render text onto any surface at 1x scale
     pub fn renderOn(self: *Font, target: *SDL.Surface, text: []const u8, x: c_int, y: c_int, options: RenderOptions) void {
+        self.renderOnScaled(target, text, x, y, options, .Off);
+    }
+
+    /// Render text onto any surface using the given scaler (with logical 1x coordinates)
+    pub fn renderOnScaled(self: *Font, target: *SDL.Surface, text: []const u8, x: c_int, y: c_int, options: RenderOptions, algo: scaler.Scaler) void {
+        self.ensureScaled(algo);
+        const scale: c_int = @intCast(self.scaled_for.factor());
+
         if (options.shadow) {
             var shadow_options = options;
             shadow_options.shadow = false;
             shadow_options.transparent = true;
             _ = SDL.setSurfaceColorMod(self.sheet, 0, 0, 0);
-            self.renderOn(target, text, x - 1, y, shadow_options);
-            self.renderOn(target, text, x, y + 1, shadow_options);
+            self.renderOnScaled(target, text, x - 1, y, shadow_options, algo);
+            self.renderOnScaled(target, text, x, y + 1, shadow_options, algo);
             _ = SDL.setSurfaceColorMod(self.sheet, 255, 255, 255);
             var text_options = options;
             text_options.shadow = false;
             text_options.transparent = true;
-            self.renderOn(target, text, x, y, text_options);
+            self.renderOnScaled(target, text, x, y, text_options, algo);
             return;
         }
 
-        var dest: SDL.Rect = .{ .x = x, .y = y, .w = 0, .h = 0 };
-
-        const black = SDL.mapSurfaceRGB(self.sheet, 0, 0, 0);
-        _ = SDL.setSurfaceColorKey(self.sheet, options.transparent, black);
-
+        var logical_x = x;
+        const black = SDL.mapSurfaceRGB(target, 0, 0, 0);
 
         // Let's assume ASCII for now... original code was trying to do something with UTF-8, but had the font files have no support for that
         for (text) |character| {
             const chardesc = self.characters[character];
             if (options.monospace) {
-                var src = SDL.Rect{ .x = chardesc.x_mono, .y = chardesc.y, .w = chardesc.w_mono, .h = chardesc.h };
-                dest.w = chardesc.w_mono;
-                dest.h = chardesc.h;
+                var src = SDL.Rect{
+                    .x = @as(c_int, chardesc.x_mono) * scale,
+                    .y = @as(c_int, chardesc.y) * scale,
+                    .w = @as(c_int, chardesc.w_mono) * scale,
+                    .h = @as(c_int, chardesc.h) * scale,
+                };
+                var dest = SDL.Rect{ .x = logical_x * scale, .y = y * scale, .w = src.w, .h = src.h };
+                if (!options.transparent) {
+                    _ = SDL.fillSurfaceRect(target, &dest, black);
+                }
                 _ = SDL.blitSurface(self.sheet, &src, target, &dest);
-                dest.x += chardesc.w_mono;
+                logical_x += chardesc.w_mono;
             } else {
-                dest.x += chardesc.x_offset;
-                var src = SDL.Rect{ .x = chardesc.x, .y = chardesc.y, .w = chardesc.w, .h = chardesc.h };
-                dest.w = chardesc.w;
-                dest.h = chardesc.h;
+                logical_x += chardesc.x_offset;
+                var src = SDL.Rect{
+                    .x = @as(c_int, chardesc.x) * scale,
+                    .y = @as(c_int, chardesc.y) * scale,
+                    .w = @as(c_int, chardesc.w) * scale,
+                    .h = @as(c_int, chardesc.h) * scale,
+                };
+                var dest = SDL.Rect{ .x = logical_x * scale, .y = y * scale, .w = src.w, .h = src.h };
+                if (!options.transparent) {
+                    _ = SDL.fillSurfaceRect(target, &dest, black);
+                }
                 _ = SDL.blitSurface(self.sheet, &src, target, &dest);
-                dest.x += chardesc.w;
+                logical_x += chardesc.w;
             }
         }
     }
@@ -198,16 +280,36 @@ fn loadfont(image: *SDL.Surface, font: *Font) !void {
         return FontError.NotDivisibleBy16;
     }
 
-    const sheet = SDL.convertSurface(image, SDL.getWindowPixelFormat(window.window)) catch {
+    const source = SDL.convertSurface(image, SDL.PIXELFORMAT_ARGB8888) catch {
         print_sdl_error("Cannot convert font surface: {s}");
         return FontError.CannotLoad;
     };
+    errdefer SDL.destroySurface(source);
 
-    font.*.fallback = font.*.characters[CHAR_QUESTION];
-    font.*.sheet = sheet;
+    // Convert black background pixels to transparent alpha for alpha-aware glyph scaling.
+    const src_stride: usize = @intCast(@divExact(source.pitch, 4));
+    const src_ptr: [*]u32 = @ptrCast(@alignCast(source.pixels));
+    for (0..surface_h) |y| {
+        const row = src_ptr + y * src_stride;
+        for (0..surface_w) |x| {
+            const p = row[x];
+            row[x] = if ((p & 0x00FFFFFF) == 0) 0x00000000 else (p | 0xFF000000);
+        }
+    }
+    _ = SDL.setSurfaceBlendMode(source, SDL.BLENDMODE_BLEND);
 
     const character_w = @divTrunc(surface_w, 16);
     const character_h = @divTrunc(surface_h, 16);
+
+    font.*.source = source;
+    font.*.char_w = character_w;
+    font.*.char_h = character_h;
+    font.*.scaled_for = window.getScaler();
+    font.*.sheet = font.buildScaledSheet(font.*.scaled_for) catch {
+        print_sdl_error("Cannot scale font surface: {s}");
+        return FontError.CannotLoad;
+    };
+    font.*.fallback = font.*.characters[CHAR_QUESTION];
 
     for (0..16) |y| {
         for (0..16) |x| {

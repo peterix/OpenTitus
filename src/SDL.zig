@@ -38,6 +38,7 @@ pub const BLENDMODE_NONE = This.SDL_BLENDMODE_NONE;
 
 // Pixel format enum
 pub const PIXELFORMAT_INDEX8 = This.SDL_PIXELFORMAT_INDEX8;
+pub const PIXELFORMAT_ARGB8888 = This.SDL_PIXELFORMAT_ARGB8888;
 
 // Scancodes
 pub const SCANCODE_ESCAPE = This.SDL_SCANCODE_ESCAPE;
@@ -260,6 +261,7 @@ pub fn createSurface(width: c_int, height: c_int, format: u32) [*c]Surface {
 }
 
 pub const setSurfacePalette = This.SDL_SetSurfacePalette;
+pub const getSurfacePalette = This.SDL_GetSurfacePalette;
 
 pub const createSurfacePalette = This.SDL_CreateSurfacePalette;
 
@@ -302,6 +304,7 @@ pub const blitSurface = This.SDL_BlitSurface;
 pub const blitSurfaceScaled = This.SDL_BlitSurfaceScaled;
 pub const SCALEMODE_NEAREST = This.SDL_SCALEMODE_NEAREST;
 pub const SCALEMODE_LINEAR = This.SDL_SCALEMODE_LINEAR;
+pub const SCALEMODE_PIXELART = This.SDL_SCALEMODE_PIXELART;
 
 // Event loop
 

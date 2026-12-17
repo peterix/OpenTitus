@@ -31,6 +31,8 @@ const game = @import("game.zig");
 const data = @import("data.zig");
 const input = @import("input.zig");
 const debug = @import("_debug.zig");
+const scaler = @import("scaler.zig");
+const sprites = @import("sprites.zig");
 
 pub fn getGameTitle() [*c]const u8 {
     switch (data.game) {
@@ -47,6 +49,7 @@ pub const game_width = 320;
 pub const game_height = 200;
 
 var black: u32 = 0;
+var current_scaler: scaler.Scaler = .Off;
 
 pub var screen: ?*SDL.Surface = null;
 pub var window: ?*SDL.Window = null;
@@ -82,6 +85,101 @@ pub fn set_fullscreen(fullscreen: bool) void {
     if(game.settings.fullscreen != fullscreen) {
         toggle_fullscreen();
     }
+}
+
+pub fn getScaler() scaler.Scaler {
+    return current_scaler;
+}
+
+pub fn getScale() c_int {
+    return @intCast(current_scaler.factor());
+}
+
+pub fn scaleRect(rect: SDL.Rect) SDL.Rect {
+    const s = getScale();
+    return .{
+        .x = rect.x * s,
+        .y = rect.y * s,
+        .w = rect.w * s,
+        .h = rect.h * s,
+    };
+}
+
+/// Blit a 1x logical-coordinate surface onto `window.screen`, scaling to the active screen scale.
+pub fn blitLogical(surface: *SDL.Surface, src: ?*const SDL.Rect, dest: ?*const SDL.Rect) void {
+    const dst_surface = screen orelse return;
+    if (dest) |d| {
+        var scaled = scaleRect(d.*);
+        _ = SDL.blitSurfaceScaled(surface, src, dst_surface, &scaled, SDL.SCALEMODE_NEAREST);
+    } else {
+        _ = SDL.blitSurfaceScaled(surface, src, dst_surface, null, SDL.SCALEMODE_NEAREST);
+    }
+}
+
+/// Blit a full-screen surface (at any resolution) across the entire `window.screen`.
+pub fn blitFull(surface: *SDL.Surface) void {
+    const dst_surface = screen orelse return;
+    _ = SDL.blitSurfaceScaled(surface, null, dst_surface, null, SDL.SCALEMODE_NEAREST);
+}
+
+fn recreateScreenSurface() !void {
+    const win = window orelse return;
+    const rend = renderer orelse return;
+    const pixelFormat = SDL.getWindowPixelFormat(win);
+    const s = getScale();
+    const scaled_w: c_int = game_width * s;
+    const scaled_h: c_int = game_height * s;
+
+    const new_screen = SDL.createSurface(scaled_w, scaled_h, pixelFormat);
+    if (new_screen == null) {
+        std.debug.print("Unable to create screen surface: {s}\n", .{SDL.getError()});
+        return WindowError.Other;
+    }
+    errdefer SDL.destroySurface(new_screen);
+
+    const new_texture = SDL.createTexture(rend, pixelFormat, SDL.TEXTUREACCESS_STREAMING, scaled_w, scaled_h);
+    if (new_texture == null) {
+        std.debug.print("Unable to create frame texture: {s}\n", .{SDL.getError()});
+        return WindowError.Other;
+    }
+
+    const scale_mode: SDL.ScaleMode = if (current_scaler == .Off)
+        SDL.SCALEMODE_NEAREST
+    else if (current_scaler.isSmooth())
+        SDL.SCALEMODE_LINEAR
+    else
+        SDL.SCALEMODE_PIXELART;
+    _ = SDL.setTextureScaleMode(new_texture, scale_mode);
+
+    const new_black = SDL.mapSurfaceRGB(new_screen, 0, 0, 0);
+    if (screen) |old_screen| {
+        // Preserve the current frame so live scaler changes in the options menu don't flash black for a frame.
+        _ = SDL.blitSurfaceScaled(old_screen, null, new_screen, null, SDL.SCALEMODE_NEAREST);
+        SDL.destroySurface(old_screen);
+    } else {
+        _ = SDL.fillSurfaceRect(new_screen, null, new_black);
+    }
+    if (frame_texture != null) {
+        SDL.destroyTexture(frame_texture);
+    }
+    screen = new_screen;
+    frame_texture = new_texture;
+    black = new_black;
+}
+
+pub fn setScaler(new_scaler: scaler.Scaler) void {
+    game.settings.scaler = new_scaler;
+    if (current_scaler == new_scaler) {
+        return;
+    }
+    const previous = current_scaler;
+    current_scaler = new_scaler;
+    recreateScreenSurface() catch {
+        current_scaler = previous;
+        game.settings.scaler = previous;
+        return;
+    };
+    sprites.sprite_cache.evictAll();
 }
 
 pub fn window_init() !void {
@@ -127,28 +225,18 @@ pub fn window_init() !void {
         renderer = null;
     }
 
-    const pixelFormat = SDL.getWindowPixelFormat(window);
-    screen = SDL.createSurface(game_width, game_height, pixelFormat);
-    if (screen == null) {
-        std.debug.print("Unable to create screen surface: {s}\n", .{SDL.getError()});
-        return WindowError.Other;
-    }
+    current_scaler = game.settings.scaler;
+    try recreateScreenSurface();
     errdefer {
-        SDL.destroySurface(screen);
-        screen = null;
+        if (frame_texture != null) {
+            SDL.destroyTexture(frame_texture);
+            frame_texture = null;
+        }
+        if (screen != null) {
+            SDL.destroySurface(screen);
+            screen = null;
+        }
     }
-    black = SDL.mapSurfaceRGB(screen, 0, 0, 0);
-
-    frame_texture = SDL.createTexture(renderer, pixelFormat, SDL.TEXTUREACCESS_STREAMING, game_width, game_height);
-    if (frame_texture == null) {
-        std.debug.print("Unable to create frame texture: {s}\n", .{SDL.getError()});
-        return WindowError.Other;
-    }
-    errdefer {
-        SDL.destroyTexture(frame_texture);
-        frame_texture = null;
-    }
-    _ = SDL.setTextureScaleMode(frame_texture, SDL.SCALEMODE_NEAREST);
 
     if (!SDL.setRenderLogicalPresentation(renderer, game_width, game_height, SDL.LOGICAL_PRESENTATION_LETTERBOX)) {
         return WindowError.Other;
@@ -184,7 +272,12 @@ pub fn window_deinit() void {
 
 pub fn window_clear(rect: [*c]SDL.Rect) void {
     // FIXME: process error.
-    _ = SDL.fillSurfaceRect(screen, rect, black);
+    if (rect != null) {
+        var scaled = scaleRect(rect.*);
+        _ = SDL.fillSurfaceRect(screen, &scaled, black);
+    } else {
+        _ = SDL.fillSurfaceRect(screen, null, black);
+    }
 }
 
 pub fn window_render() void {
@@ -202,7 +295,7 @@ pub fn window_render() void {
     };
 
     // draw game
-    _ = SDL.renderTexture(renderer, texture, &rect, &rect);
+    _ = SDL.renderTexture(renderer, texture, null, &rect);
 
     // draw debug overlay
     if(debug.controller_osd) {
