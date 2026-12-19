@@ -164,6 +164,10 @@ const DOWN_EASING_DIVISOR = 5;
 const MAX_LOOKAHEAD_STEP = 12;
 /// Maximum tile rows to scan downward when looking for a closed floor below the player
 const FLOOR_SCAN_DEPTH = 10;
+/// Half-width (in tiles) of the player-centered horizontal scan window for `closedFloorLimit`
+const FLOOR_SCAN_HALF_WIDTH = 10;
+/// Rows to check beneath a sealed floor to distinguish a floating platform from solid wall/earth
+const FLOOR_BELOW_CHECK_DEPTH = 7;
 
 fn easeStep(distance: i16, divisor: i16) i16 {
     if (distance <= 0) {
@@ -236,10 +240,10 @@ fn isTerminalHazard(floor: lvl.FloorType) bool {
     };
 }
 
-/// Scan downward from the player across the visible columns to find the lowest row reachable without passing
-/// through a solid floor or terminal hazard. Returns a `camera_top` limit so the camera does not reveal
-/// solid filler walls below an unbroken floor (e.g. catacombs) while still opening up for ladders, stairs,
-/// drop-offs, and water/fire troughs.
+/// Scan downward from the player across a player-centered horizontal window to find the lowest row
+/// reachable without passing through a solid floor or terminal hazard. Returns a `camera_top` limit
+/// only when there is no playable space directly below that floor (e.g. solid catacomb walls), so
+/// stacked horizontal platforms remain stable while walking or jumping across them.
 fn closedFloorLimit(level: *lvl.Level) ?i16 {
     if (level.tilemap.len < level.width * level.height or level.width == 0 or level.height == 0) {
         return null;
@@ -252,19 +256,14 @@ fn closedFloorLimit(level: *lvl.Level) ?i16 {
         return null;
     }
 
-    var win_left: i16 = globals.BITMAP_X;
-    if (player_tile_x < win_left) {
-        win_left = player_tile_x;
-    }
-    if (player_tile_x >= win_left + globals.screen_width) {
-        win_left = player_tile_x - globals.screen_width + 1;
-    }
-    const max_win_left: i16 = @max(0, level_w - globals.screen_width);
-    win_left = std.math.clamp(win_left, 0, max_win_left);
-    const win_w: usize = @intCast(@min(@as(i16, globals.screen_width), level_w - win_left));
+    // Center on the player rather than BITMAP_X so turning left/right never shifts the floor limit
+    const max_win_w: i16 = FLOOR_SCAN_HALF_WIDTH * 2 + 1;
+    const win_left: i16 = std.math.clamp(player_tile_x - FLOOR_SCAN_HALF_WIDTH, 0, @max(0, level_w - max_win_w));
+    const win_w: usize = @intCast(@min(max_win_w, level_w - win_left));
     const player_col: u5 = @intCast(player_tile_x - win_left);
 
     var reachable: u32 = @as(u32, 1) << player_col;
+    var visited_cols: u32 = reachable;
     var max_sealed_row: i16 = start_row;
 
     var step: i16 = 0;
@@ -298,6 +297,7 @@ fn closedFloorLimit(level: *lvl.Level) ?i16 {
                 }
             }
         }
+        visited_cols |= reachable;
 
         // Propagate downward into row r + 1 wherever a reachable column is not sealed by solid floor/wall/hazard
         var next_reachable: u32 = 0;
@@ -324,6 +324,32 @@ fn closedFloorLimit(level: *lvl.Level) ?i16 {
         }
 
         if (next_reachable == 0) {
+            // If open space directly beneath this floor leads to another walkable platform/floor/hazard,
+            // it's a floating platform (like stacked scaffolding), not solid wall/earth to clamp against.
+            if (max_sealed_row + 2 < level_h) {
+                for (0..win_w) |col| {
+                    const bit = @as(u32, 1) << @as(u5, @intCast(col));
+                    if ((visited_cols & bit) == 0) {
+                        continue;
+                    }
+                    const wx = win_left + @as(i16, @intCast(col));
+                    const under_row = max_sealed_row + 1;
+                    if (level.getTileWall(wx, under_row).isSolid() or isSolidFloor(level.getTileFloor(wx, under_row))) {
+                        continue;
+                    }
+                    const scan_end = @min(level_h - 1, max_sealed_row + FLOOR_BELOW_CHECK_DEPTH);
+                    var r2 = max_sealed_row + 2;
+                    while (r2 <= scan_end) : (r2 += 1) {
+                        if (level.getTileWall(wx, r2).isSolid()) {
+                            break;
+                        }
+                        const f2 = level.getTileFloor(wx, r2);
+                        if (isSolidFloor(f2) or f2 == .Drop or f2 == .Ladder or isTerminalHazard(f2)) {
+                            return null;
+                        }
+                    }
+                }
+            }
             return @max(0, (max_sealed_row + 1) * 16 - window.game_height);
         }
         reachable = next_reachable;
@@ -354,7 +380,15 @@ fn Y_ADJUST(level: *lvl.Level) void {
     const prev_top = camera_top;
     var top = camera_top;
     const level_bottom = levelBottomLimit(level);
-    const max_top = effectiveBottomLimit(level);
+    const altitude_limit = altitudeLimit(level);
+    const floor_limit = closedFloorLimit(level);
+    var max_top = level_bottom;
+    if (altitude_limit) |alt| {
+        max_top = @min(max_top, alt);
+    }
+    if (floor_limit) |fl| {
+        max_top = @min(max_top, fl);
+    }
 
     if (globals.NOCLIP) {
         looking_down = false;
@@ -436,12 +470,24 @@ fn Y_ADJUST(level: *lvl.Level) void {
             }
         }
 
-        // Smoothly ease back up if above a closed floor or ALTITUDE_ZERO limit
-        if (top > max_top) {
-            top = easeTowards(top, max_top);
-            if (on_ground) {
-                looking_down = false;
-                stepping_down = false;
+        // Always respect ALTITUDE_ZERO; only ease up toward a closed floor when grounded so jumping beneath
+        // an overhanging platform never yanks the view up mid-jump.
+        if (altitude_limit) |alt| {
+            if (top > alt) {
+                top = easeTowards(top, alt);
+                if (on_ground) {
+                    looking_down = false;
+                    stepping_down = false;
+                }
+            }
+        }
+        if (on_ground) {
+            if (floor_limit) |fl| {
+                if (top > fl) {
+                    top = easeTowards(top, fl);
+                    looking_down = false;
+                    stepping_down = false;
+                }
             }
         }
     }
@@ -449,9 +495,9 @@ fn Y_ADJUST(level: *lvl.Level) void {
     // Keep the player on the screen
     if (feet - top > BOTTOM_LINE) {
         top = feet - BOTTOM_LINE;
-        // Respect ALTITUDE_ZERO and closed floors if the player is still visible above them
-        if (feet - max_top <= BOTTOM_LINE) {
-            top = @min(top, @max(max_top, prev_top));
+        if (altitude_limit) |alt| {
+            // The feet are above the ALTITUDE_ZERO line, so the player stays visible anyway
+            top = @min(top, @max(alt, prev_top));
         }
     }
     if (feet - top < TOP_LINE) {
@@ -903,4 +949,62 @@ test "XLIMIT caps right edge at (XLIMIT + screen_width) * 16 and unlocks past it
     for (0..30) |_| X_ADJUST(&level);
     const screen_right_returned = @as(i16, globals.BITMAP_X) * 16 - globals.g_scroll_px_offset + window.game_width;
     try std.testing.expectEqual(@as(i16, 3776), screen_right_returned);
+}
+
+test "walking and jumping on stacked horizontal platforms stays settled" {
+    // Layout like Road Works Ahead: street at row 36 (ALTITUDE_ZERO = 24),
+    // stacked horizontal platforms at rows 33, 30, and overhanging platform at row 28.
+    var map = [_]u8{@intFromEnum(TestTile.air)} ** (60 * 44);
+    for (0..60) |c| map[36 * 60 + c] = @intFromEnum(TestTile.floor);
+    for (6..45) |c| map[33 * 60 + c] = @intFromEnum(TestTile.floor);
+    for (10..42) |c| map[30 * 60 + c] = @intFromEnum(TestTile.floor);
+    for (12..40) |c| map[28 * 60 + c] = @intFromEnum(TestTile.floor);
+
+    var level = testSetupTilemapLevel(60, 44, &map, 14 * 16, 30 * 16, 24);
+    // Settle at REST_LINE on platform row 30 (feet = 480 -> top = 480 - 128 = 352)
+    camera_top = 36 * 16 + 16 - window.game_height; // start from street camera (392)
+    applyCamera();
+    for (0..40) |_| Y_ADJUST(&level);
+    const settled_top = camera_top;
+    try std.testing.expectEqual(@as(i16, 30 * 16 - REST_LINE), settled_top);
+
+    // Walk across the entire stacked platform and turn around: camera stays completely still
+    var x: i16 = 10 * 16;
+    while (x <= 41 * 16) : (x += 4) {
+        level.player.sprite.x = x;
+        globals.BITMAP_X = std.math.clamp((x >> 4) - 6, 0, 40);
+        Y_ADJUST(&level);
+        try std.testing.expectEqual(settled_top, camera_top);
+    }
+    // Turn left (BITMAP_X swings left by 8 tiles): camera stays completely still
+    globals.BITMAP_X = 25;
+    for (0..10) |_| {
+        Y_ADJUST(&level);
+        try std.testing.expectEqual(settled_top, camera_top);
+    }
+
+    // Jump on row 30 beneath the overhanging platform at row 28: no mid-jump camera yank
+    const jump_speeds = [_]i16{ -48, -80, -112 };
+    for (jump_speeds, 1..) |sy, i| {
+        level.player.sprite.speed_y = sy;
+        level.player.sprite.y += sy >> 4;
+        globals.YFALL = 0;
+        globals.jump_acceleration_counter = @intCast(i);
+        Y_ADJUST(&level);
+        try std.testing.expectEqual(settled_top, camera_top);
+    }
+    globals.jump_acceleration_counter = 0;
+    while (level.player.sprite.y < 30 * 16 or level.player.sprite.speed_y < 0) {
+        level.player.sprite.y += level.player.sprite.speed_y >> 4;
+        if (level.player.sprite.y >= 30 * 16 and level.player.sprite.speed_y >= 0) {
+            level.player.sprite.y = 30 * 16;
+            level.player.sprite.speed_y = 0;
+            globals.YFALL = 2;
+        } else {
+            level.player.sprite.speed_y = @min(globals.MAX_Y * 16, level.player.sprite.speed_y + 16);
+            globals.YFALL = 1;
+        }
+        Y_ADJUST(&level);
+        try std.testing.expectEqual(settled_top, camera_top);
+    }
 }
