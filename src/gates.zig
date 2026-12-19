@@ -96,7 +96,7 @@ fn check_gates(context: *render.ScreenContext, level: *lvl.Level) void {
             while (globals.BITMAP_X > level.gate[i].screenX) {
                 _ = scroll.scroll_left(level);
             }
-            scroll.syncCameraY();
+            scroll.syncCameraY(player.sprite.y);
             globals.NOSCROLL_FLAG = level.gate[i].noscroll;
         }
     }
