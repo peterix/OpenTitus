@@ -707,14 +707,7 @@ pub fn loadlevel(
         }
     }
 
-    // FIXME, @Research: There seems to be no XLIMIT in some levels in the original game, where we have XLIMIT here
-    //                   So find where it is in the file, read it and use it so we don't have weird XLIMIT issues
-    //                   in levels where this problem doesn't belong...
-    //
-    //    Ok ... it's not in the file. At least not obviously. The weirdness must be coming from somewhere else.
-    globals.XLIMIT = other_data.xlimit; // + 20;
-    // fprintf(stderr, "XLIMIT is set at %d\n", XLIMIT);
-    globals.XLIMIT_BREACHED = false;
+    globals.XLIMIT = other_data.xlimit;
 
     for (0..GATE_CAPACITY) |i| {
         level.gate[i].entranceY = other_data.gates[i].entranceY;

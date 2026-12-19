@@ -78,8 +78,6 @@ fn check_gates(context: *render.ScreenContext, level: *lvl.Level) void {
             defer OPEN_SCREEN(context, level);
             const orig_xlimit = globals.XLIMIT;
             defer globals.XLIMIT = orig_xlimit;
-            const orig_xlimit_breached = globals.XLIMIT_BREACHED;
-            defer globals.XLIMIT_BREACHED = orig_xlimit_breached;
 
             globals.XLIMIT = @as(i16, @intCast(level.width)) - globals.screen_width;
             player.sprite.x = @intCast(level.gate[i].exitX * 16);

@@ -127,9 +127,8 @@ pub var g_scroll_x: bool = false;
 
 pub var g_scroll_px_offset: PixelCoord = 0;
 
-//The engine will not scroll past this tile before the player have crossed the line (X)
+// Maximum BITMAP_X (left screen edge in tiles) while the player is to the left of (XLIMIT + screen_width) * 16
 pub var XLIMIT: TileCoord = 0;
-pub var XLIMIT_BREACHED: bool = false;
 
 //If true, the screen will scroll in Y
 pub var g_scroll_y: bool = false;

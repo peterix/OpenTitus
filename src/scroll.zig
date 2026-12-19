@@ -52,20 +52,28 @@ const CAMERA_RANGE = CAMERA_DISTANCE * 2;
 // TODO: put this on the player struct
 var easing_value: i16 = 0;
 
+/// World X pixel of the right-edge barrier defined by XLIMIT.
+/// XLIMIT stores the maximum BITMAP_X (left edge of the screen in tiles), so the barrier is one
+/// screen width to its right, symmetric with ALTITUDE_ZERO.
+fn xLimitLine() i16 {
+    return (@as(i16, globals.XLIMIT) + globals.screen_width) * 16;
+}
+
 fn X_ADJUST(level: *lvl.Level) void {
     const player = &(level.player);
     globals.g_scroll_x = true;
 
     const player_position = player.sprite.x;
 
-    // determine the right side of the world
-    var right_limit: i16 = undefined;
-    if (player_position > globals.XLIMIT * 16 or globals.XLIMIT_BREACHED) {
-        globals.XLIMIT_BREACHED = true;
-        right_limit = @intCast(level.width * 16 - 160);
-    } else {
-        right_limit = @intCast(globals.XLIMIT * 16 - 160);
-    }
+    // Determine the rightmost allowed camera center (screen center = right edge - 160).
+    // Matching fox.com, the XLIMIT barrier stops the right edge of the view at (XLIMIT + screen_width) * 16
+    // until the player is past that line (e.g. inside a gate-accessed area on the right side of the map).
+    const level_right: i16 = @intCast(level.width * 16 - 160);
+    const limit_line = xLimitLine();
+    const right_limit: i16 = if (player_position > limit_line)
+        level_right
+    else
+        @min(limit_line - 160, level_right);
 
     // update the camera offset from the player (using an easing function)
     const facing_right = !level.player.sprite.flipped;
@@ -84,11 +92,6 @@ fn X_ADJUST(level: *lvl.Level) void {
     }
     if (camera_position > right_limit) {
         camera_position = right_limit;
-    }
-
-    // un-breach XLIMIT if we go one screen to the left of it
-    if (globals.XLIMIT_BREACHED and camera_position < globals.XLIMIT * 16 - window.game_width) {
-        globals.XLIMIT_BREACHED = false;
     }
 
     const camera_screen_px: i16 = camera_position - @as(i16, globals.BITMAP_X) * 16;
@@ -528,7 +531,8 @@ pub fn scroll_left(level: *lvl.Level) bool {
 }
 
 pub fn scroll_right(level: *lvl.Level) bool {
-    const maxX: i16 = if (globals.XLIMIT_BREACHED) @as(i16, @intCast(level.width)) - globals.screen_width else globals.XLIMIT;
+    const level_max: i16 = @as(i16, @intCast(level.width)) - globals.screen_width;
+    const maxX: i16 = if (level.player.sprite.x > xLimitLine()) level_max else @min(globals.XLIMIT, level_max);
     if (globals.BITMAP_X >= maxX) {
         return true;
     }
@@ -864,4 +868,39 @@ test "ALTITUDE_ZERO blocks downward scroll during fall and ladder descent while 
         Y_ADJUST(&level);
     }
     try std.testing.expect(camera_top > limit);
+}
+
+test "XLIMIT caps right edge at (XLIMIT + screen_width) * 16 and unlocks past it" {
+    var level = testSetupLevel(32, 300, 0);
+    level.width = 256;
+    level.player.sprite.flipped = false;
+    easing_value = EASING_RANGE;
+
+    // Unlimited level (XLIMIT = 256 - 20 = 236): scrolls smoothly all the way to the right edge (4096)
+    globals.XLIMIT = 236;
+    level.player.sprite.x = 245 * 16; // 3920 -> camera_position = 3920 + 60 clamped to 3936 (right edge 4096)
+    globals.BITMAP_X = 225;
+    for (0..20) |_| X_ADJUST(&level);
+    const screen_right_unlimited = @as(i16, globals.BITMAP_X) * 16 - globals.g_scroll_px_offset + window.game_width;
+    try std.testing.expectEqual(@as(i16, 256 * 16), screen_right_unlimited);
+
+    // Road Works Ahead (XLIMIT = 216 -> right-edge barrier at 236 * 16 = 3776)
+    globals.XLIMIT = 216;
+    level.player.sprite.x = 3700; // left of 3776 wall, right of finish (3504)
+    globals.BITMAP_X = 210;
+    for (0..20) |_| X_ADJUST(&level);
+    const screen_right_limited = @as(i16, globals.BITMAP_X) * 16 - globals.g_scroll_px_offset + window.game_width;
+    try std.testing.expectEqual(@as(i16, 3776), screen_right_limited);
+
+    // Inside secret room past 3776: unlocks scrolling to the level right edge
+    level.player.sprite.x = 3900;
+    for (0..30) |_| X_ADJUST(&level);
+    const screen_right_secret = @as(i16, globals.BITMAP_X) * 16 - globals.g_scroll_px_offset + window.game_width;
+    try std.testing.expectEqual(@as(i16, 256 * 16), screen_right_secret);
+
+    // Returning left of 3776 (e.g. via gate) immediately re-applies the 3776 limit
+    level.player.sprite.x = 3700;
+    for (0..30) |_| X_ADJUST(&level);
+    const screen_right_returned = @as(i16, globals.BITMAP_X) * 16 - globals.g_scroll_px_offset + window.game_width;
+    try std.testing.expectEqual(@as(i16, 3776), screen_right_returned);
 }
