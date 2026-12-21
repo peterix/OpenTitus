@@ -701,12 +701,12 @@ pub fn processEvents() *InputState {
             // We have a keyboard. It repeats keys by itself.
             key_repeat.action = .None;
             g_input_state.x_axis =
-                @as(i8, @intCast(keystate[SDL.SCANCODE_RIGHT] | keystate[SDL.SCANCODE_D])) -
-                @as(i8, @intCast(keystate[SDL.SCANCODE_LEFT]  | keystate[SDL.SCANCODE_A]));
+                @as(i8, @intFromBool(keyDown(keystate, SDL.SCANCODE_RIGHT) or keyDown(keystate, SDL.SCANCODE_D))) -
+                @as(i8, @intFromBool(keyDown(keystate, SDL.SCANCODE_LEFT) or keyDown(keystate, SDL.SCANCODE_A)));
             g_input_state.y_axis =
-                @as(i8, @intCast(keystate[SDL.SCANCODE_DOWN] | keystate[SDL.SCANCODE_S])) -
-                @as(i8, @intCast(keystate[SDL.SCANCODE_UP] | keystate[SDL.SCANCODE_W]));
-            g_input_state.action_pressed = keystate[SDL.SCANCODE_SPACE] != 0;
+                @as(i8, @intFromBool(keyDown(keystate, SDL.SCANCODE_DOWN) or keyDown(keystate, SDL.SCANCODE_S))) -
+                @as(i8, @intFromBool(keyDown(keystate, SDL.SCANCODE_UP) or keyDown(keystate, SDL.SCANCODE_W)));
+            g_input_state.action_pressed = keyDown(keystate, SDL.SCANCODE_SPACE);
             g_input_state.jump_pressed = g_input_state.y_axis < 0;
             g_input_state.crouch_pressed = g_input_state.y_axis > 0;
             if(g_input_state.y_axis < 0) {
@@ -727,6 +727,10 @@ pub fn processEvents() *InputState {
         },
     }
     return &g_input_state;
+}
+
+fn keyDown(keystate: []const bool, scancode: usize) bool {
+    return scancode < keystate.len and keystate[scancode];
 }
 
 fn handle_gamepad(pad_state: *GamepadState) void {

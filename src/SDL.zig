@@ -313,10 +313,13 @@ pub const pollEvent = This.SDL_PollEvent;
 pub const pumpEvents = This.SDL_PumpEvents;
 pub const updateGamepads = This.SDL_UpdateGamepads;
 
-pub fn getKeyboardState() []const u8 {
+pub fn getKeyboardState() []const bool {
     var num_keys: c_int = 0;
     const address = This.SDL_GetKeyboardState(&num_keys);
-    return @as(*const[]const u8, @ptrCast(&.{.ptr=address, .len=num_keys})).*;
+    if (address == null or num_keys <= 0) {
+        return &.{};
+    }
+    return address[0..@intCast(num_keys)];
 }
 
 pub fn getModState() Keymod {
