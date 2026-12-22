@@ -45,6 +45,17 @@ test {
 }
 
 pub fn main(init: std.process.Init) !u8 {
+    // Force Zig's Io.Threaded instances to scan `environ` before SDL initializes.
+    // On Wayland, SDL calls unsetenv("XDG_ACTIVATION_TOKEN"), which shifts glibc's `environ`
+    // and writes NULL into the last slot while Zig's captured slice keeps the original length.
+    // A later lazy scan on the first stderr/log write then hits NULL (SIGSEGV in ReleaseSmall,
+    // or a mutex deadlock inside the panic handler in Debug).
+    _ = std.debug.lockStderr(&.{});
+    std.debug.unlockStderr();
+    if (init.io.lockStderr(&.{}, null)) |_| {
+        init.io.unlockStderr();
+    } else |_| {}
+
     return game.run(init) catch |err| {
         std.log.err("Game exited with an error: {}", .{err});
         return 1;
