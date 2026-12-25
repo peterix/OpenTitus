@@ -39,7 +39,7 @@ You need the original game files to make use of OpenTitus. OpenTitus parses the 
 
 With both games installed, `opentitus --game titus` or `opentitus --game moktar` skips the game selection. You can also jump directly into a saved JSON state with `opentitus --state <file>` or `opentitus --state clipboard` without modifying your main progress file.
 
-Exiting during gameplay saves the exact game state so `CONTINUE` on the main menu resumes right where you left off. In builds with debug save states enabled, you can also use `F5`/`F9` to save and load slots (`F6`/`F7` to switch slots 1–9), `Ctrl+C`/`Ctrl+V` to copy and paste states via the clipboard, or the **Save States** submenu in the pause menu.
+Exiting during gameplay saves the exact game state so `CONTINUE` on the main menu resumes right where you left off. When `Cheats` is enabled in Options (or `settings.json`), you can also use `F5`/`F9` to save and load slots (`F6`/`F7` to switch slots 1–9), `Ctrl+C`/`Ctrl+V` to copy and paste states via the clipboard, or the **Save States** submenu in the pause menu.
 
 You can get the game files from:
 

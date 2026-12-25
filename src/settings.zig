@@ -27,6 +27,7 @@ const std = @import("std");
 
 const window = @import("window.zig");
 const game = @import("game.zig");
+const globals = @import("globals.zig");
 
 const json = @import("json.zig");
 const ManagedJSON = json.ManagedJSON;
@@ -54,6 +55,7 @@ pub const Settings = extern struct {
     status_display: bool = true,
     scaler: scaler.Scaler = .Off,
     seen_intro: bool = false,
+    cheats: bool = false,
 
     pub fn make_new(allocator: Allocator, io: std.Io) !ManagedJSON(Settings) {
         var seed: u32 = undefined;
@@ -133,3 +135,15 @@ pub const Settings = extern struct {
         try json.WriteJSON(io, settings_file_name, self);
     }
 };
+
+pub fn cheatsEnabled() bool {
+    return game.settings.cheats;
+}
+
+pub fn setCheats(enabled: bool) void {
+    game.settings.cheats = enabled;
+    if (!enabled) {
+        globals.GODMODE = false;
+        globals.NOCLIP = false;
+    }
+}

@@ -30,6 +30,7 @@ const fonts = @import("fonts.zig");
 const window = @import("../window.zig");
 const audio = @import("../audio/audio.zig");
 const scaler = @import("../scaler.zig");
+const settings = @import("../settings.zig");
 
 const events = @import("../events.zig");
 
@@ -240,6 +241,7 @@ const Row = enum {
     Status,
     Scaler,
     Fullscreen,
+    Cheats,
 };
 
 const rows = std.enums.values(Row);
@@ -307,6 +309,10 @@ pub fn optionsMenu(menu_context: *MenuContext) ?c_int {
                 .Fullscreen => {
                     label("Fullscreen", y, is_selected);
                     toggle(window.is_fullscreen(), y, is_selected, input_state.action, window.set_fullscreen);
+                },
+                .Cheats => {
+                    label("Cheats", y, is_selected);
+                    toggle(settings.cheatsEnabled(), y, is_selected, input_state.action, settings.setCheats);
                 },
             }
             y += 13;

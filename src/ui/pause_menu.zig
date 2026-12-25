@@ -31,9 +31,9 @@ const ScreenContext = render.ScreenContext;
 const window = @import("../window.zig");
 const fonts = @import("fonts.zig");
 const audio = @import("../audio/audio.zig");
-const debug = @import("../_debug.zig");
 const lvl = @import("../level.zig");
 const save_state = @import("../save_state.zig");
+const settings = @import("../settings.zig");
 const options_menu = @import("options_menu.zig");
 const save_state_menu = @import("save_state_menu.zig");
 
@@ -67,10 +67,12 @@ const MenuItem = enum {
     }
 };
 
-const menu_items: []const MenuItem = if (debug.enable_cheats)
-    &.{ .Continue, .SaveStates, .Options, .ExitToMenu, .Quit }
-else
-    &.{ .Continue, .Options, .ExitToMenu, .Quit };
+const normal_menu_items: []const MenuItem = &.{ .Continue, .Options, .ExitToMenu, .Quit };
+const cheat_menu_items: []const MenuItem = &.{ .Continue, .SaveStates, .Options, .ExitToMenu, .Quit };
+
+fn activeMenuItems() []const MenuItem {
+    return if (settings.cheatsEnabled()) cheat_menu_items else normal_menu_items;
+}
 
 fn renderLabel(text: []const u8, y: i16, selected: bool) void {
     const font = if (selected) &fonts.Gold else &fonts.Gray;
@@ -96,10 +98,13 @@ pub fn pauseMenu(
     var menu_context: MenuContext = .{
         .background_image = image,
     };
-    var selected: u8 = 0;
+    var selected_item: MenuItem = .Continue;
     while (true) {
         const timeout = menu_context.updateBackground();
         SDL.delay(timeout);
+
+        const menu_items = activeMenuItems();
+        var selected: usize = std.mem.indexOfScalar(MenuItem, menu_items, selected_item) orelse 0;
 
         const input_state = input.processEvents();
         switch (input_state.action) {
@@ -108,11 +113,13 @@ pub fn pauseMenu(
             .Up => {
                 if (selected > 0) {
                     selected -= 1;
+                    selected_item = menu_items[selected];
                 }
             },
             .Down => {
                 if (selected < menu_items.len - 1) {
                     selected += 1;
+                    selected_item = menu_items[selected];
                 }
             },
             .Activate => {
@@ -137,6 +144,9 @@ pub fn pauseMenu(
             else => {},
         }
 
+        const current_items = activeMenuItems();
+        const current_selected = std.mem.indexOfScalar(MenuItem, current_items, selected_item) orelse 0;
+
         menu_context.renderBackground();
         const title_width = fonts.Gold.metrics("PAUSED", .{ .transparent = true }) + 4;
         var y: i16 = 40;
@@ -145,8 +155,8 @@ pub fn pauseMenu(
         const bar = window.scaleRect(.{ .x = 160 - title_width / 2, .y = y, .w = title_width, .h = 1 });
         _ = SDL.fillSurfaceRect(window.screen.?, &bar, SDL.mapSurfaceRGB(window.screen, 0xd0, 0xb0, 0x00));
         y += 27;
-        for (menu_items, 0..) |item, i| {
-            renderLabel(item.label(), y, selected == i);
+        for (current_items, 0..) |item, i| {
+            renderLabel(item.label(), y, current_selected == i);
             y += 14;
         }
         window.window_render();

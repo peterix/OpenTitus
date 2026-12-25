@@ -32,12 +32,12 @@ const std = @import("std");
 
 const SDL = @import("SDL.zig");
 const data = @import("data.zig");
-const debug = @import("_debug.zig");
 const globals = @import("globals.zig");
 const lvl = @import("level.zig");
 const player = @import("player.zig");
 const reset = @import("reset.zig");
 const scroll = @import("scroll.zig");
+const settings = @import("settings.zig");
 
 pub const current_version: u32 = 1;
 pub const slot_count: u8 = 9;
@@ -391,8 +391,8 @@ pub const SavedGlobals = struct {
         globals.SEECHOC_FLAG = self.seechoc_flag;
         globals.boss_lives = self.boss_lives;
         globals.boss_alive = self.boss_alive;
-        globals.GODMODE = if (debug.enable_cheats) self.godmode else false;
-        globals.NOCLIP = if (debug.enable_cheats) self.noclip else false;
+        globals.GODMODE = if (settings.cheatsEnabled()) self.godmode else false;
+        globals.NOCLIP = if (settings.cheatsEnabled()) self.noclip else false;
     }
 };
 
@@ -1325,4 +1325,33 @@ test "slotPath formats per-game slot file names" {
     var buf: [64]u8 = undefined;
     try std.testing.expectEqualStrings("states/titus_1.json", try slotPath(&buf, .Titus, 1));
     try std.testing.expectEqualStrings("states/moktar_9.json", try slotPath(&buf, .Moktar, 9));
+}
+
+test "SaveState respects runtime cheats setting when restoring GODMODE and NOCLIP" {
+    data.init(.Titus);
+    var tilemap = [_]u8{0} ** (40 * 24);
+    const defs = makeTestSpriteDefs();
+    var level = makeTestLevel(&tilemap, &defs);
+
+    const prev_cheats = settings.cheatsEnabled();
+    defer settings.setCheats(prev_cheats);
+
+    globals.GODMODE = true;
+    globals.NOCLIP = true;
+    const saved = SaveState.capture(&level);
+
+    settings.setCheats(false);
+    try saved.apply(&level);
+    try std.testing.expect(!globals.GODMODE);
+    try std.testing.expect(!globals.NOCLIP);
+
+    settings.setCheats(true);
+    try saved.apply(&level);
+    try std.testing.expect(globals.GODMODE);
+    try std.testing.expect(globals.NOCLIP);
+
+    // Turning cheats off clears active cheat flags
+    settings.setCheats(false);
+    try std.testing.expect(!globals.GODMODE);
+    try std.testing.expect(!globals.NOCLIP);
 }

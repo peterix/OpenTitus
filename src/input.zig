@@ -32,7 +32,7 @@ const globals = @import("globals.zig");
 const window = @import("window.zig");
 const events = @import("events.zig");
 const game = @import("game.zig");
-const debug = @import("_debug.zig");
+const settings = @import("settings.zig");
 const GameEvent = events.GameEvent;
 
 pub fn getRumble() u8 {
@@ -343,18 +343,15 @@ pub fn processEvents() *InputState {
                     window.toggle_fullscreen();
                     continue;
                 }
-                if(debug.enable_cheats) {
+                if (settings.cheatsEnabled()) {
                     switch (event.key.scancode) {
-                        SDL.SCANCODE_G,
-                        => {
+                        SDL.SCANCODE_G => {
                             g_input_state.action = .GodMode;
                         },
-                        SDL.SCANCODE_N,
-                        => {
+                        SDL.SCANCODE_N => {
                             g_input_state.action = .NoClip;
                         },
-                        SDL.SCANCODE_Q,
-                        => {
+                        SDL.SCANCODE_Q => {
                             if ((mods & @as(c_uint, @bitCast(SDL.KMOD_ALT | SDL.KMOD_CTRL))) != 0) {
                                 g_input_state.action = .SecretCreditsScreen;
                             }
@@ -368,13 +365,6 @@ pub fn processEvents() *InputState {
                         SDL.SCANCODE_F3 => {
                             g_input_state.action = .SkipLevel;
                         },
-                        else => {
-                            // NOOP
-                        },
-                    }
-                }
-                if (debug.enable_cheats) {
-                    switch (event.key.scancode) {
                         SDL.SCANCODE_F5 => {
                             g_input_state.action = .QuickSave;
                         },
