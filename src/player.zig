@@ -40,8 +40,6 @@ const input = @import("input.zig");
 const game_state = @import("game_state.zig");
 
 const credits = @import("ui/credits.zig");
-const pause_menu = @import("ui/pause_menu.zig");
-const status = @import("ui/status.zig");
 
 fn add_carry() u8 {
     if (globals.CARRY_FLAG) {
@@ -151,85 +149,70 @@ pub const PlayerAction = enum(u8) {
 /// How long after kneeling a jump still counts as jumping from a kneel (about a quarter of a second)
 const KNEEL_GRACE_FRAMES = 8;
 
-pub fn move_player(io: std.Io, arg_context: *render.ScreenContext, arg_level: *lvl.Level) c_int {
-    // Part 1: Gather input state
+/// Apply per-frame controls and debug cheats from `input_state` before stepping the frame.
+pub fn applyInput(level: *lvl.Level, input_state: *const input.InputState) void {
+    const player = &level.player;
+    switch (input_state.action) {
+        .SecretCreditsScreen => {
+            // This is always available in the original.
+            // Lets you convert extra bonus into lives without completing a level
+            // It's a weird key combination
+            // And it wasn't in the manual.
+            // So I'm calling it a cheat and disabling it in normal builds.
+            _ = credits.credits_screen();
+            if (level.*.extrabonus >= 10) {
+                level.*.extrabonus -= 10;
+                level.*.lives += 1;
+            }
+        },
+        .GodMode => {
+            if (globals.GODMODE) {
+                globals.GODMODE = false;
+                globals.NOCLIP = false;
+            } else {
+                globals.GODMODE = true;
+            }
+        },
+        .NoClip => {
+            if (globals.NOCLIP) {
+                globals.NOCLIP = false;
+            } else {
+                globals.NOCLIP = true;
+                globals.GODMODE = true;
+            }
+        },
+        .LoseLife => {
+            // In the original game, this is always available, but you also lose a life. Maybe as a way to get 'unstuck'?
+            DEC_LIFE(level);
+        },
+        .GameOver => {
+            // Always available in original game. But why would you ever want this?
+            globals.GAMEOVER_FLAG = true;
+        },
+        .SkipLevel => {
+            // Added this to skip levels during testing
+            globals.NEWLEVEL_FLAG = true;
+            globals.SKIPLEVEL_FLAG = true;
+        },
+        else => {},
+    }
+
+    player.x_axis = input_state.x_axis;
+    player.y_axis = input_state.y_axis;
+    player.action_pressed = input_state.action_pressed;
+    player.jump_pressed = input_state.jump_pressed;
+    player.crouch_pressed = input_state.crouch_pressed;
+    player.aim_direction = input_state.aim_direction;
+}
+
+pub fn move_player(io: std.Io, arg_level: *lvl.Level) void {
     // Part 2: Determine the player's action, and execute action dependent code
     // Part 3: Move the player + collision detection
     // Part 4: Move the throwed/carried object
     // Part 5: decrease the timers
 
-    const context = arg_context;
     const level = arg_level;
     const player = &level.*.player;
-
-    // Part 1: Gather input state
-    {
-        const input_state = input.processEvents();
-        switch (input_state.action) {
-            .Quit => {
-                return -1;
-            },
-            .Escape, .ToggleMenu => {
-                const retval = pause_menu.pauseMenu(context);
-                if (retval < 0) {
-                    return retval;
-                }
-            },
-            .Status => {
-                _ = status.viewstatus(level, false);
-            },
-            .SecretCreditsScreen => {
-                // This is always available in the original.
-                // Lets you convert extra bonus into lives without completing a level
-                // It's a weird key combination
-                // And it wasn't in the manual.
-                // So I'm calling it a cheat and disabling it in normal builds.
-                _ = credits.credits_screen();
-                if (level.*.extrabonus >= 10) {
-                    level.*.extrabonus -= 10;
-                    level.*.lives += 1;
-                }
-            },
-            .GodMode => {
-                if (globals.GODMODE) {
-                    globals.GODMODE = false;
-                    globals.NOCLIP = false;
-                } else {
-                    globals.GODMODE = true;
-                }
-            },
-            .NoClip => {
-                if (globals.NOCLIP) {
-                    globals.NOCLIP = false;
-                } else {
-                    globals.NOCLIP = true;
-                    globals.GODMODE = true;
-                }
-            },
-            .LoseLife => {
-                // In the original game, this is always available, but you also lose a life. Maybe as a way to get 'unstuck'?
-                DEC_LIFE(level);
-            },
-            .GameOver => {
-                // Always available in original game. But why would you ever want this?
-                globals.GAMEOVER_FLAG = true;
-            },
-            .SkipLevel => {
-                // Added this to skip levels during testing
-                globals.NEWLEVEL_FLAG = true;
-                globals.SKIPLEVEL_FLAG = true;
-            },
-
-            else => {},
-        }
-
-        player.x_axis = input_state.x_axis;
-        player.y_axis = input_state.y_axis;
-        player.action_pressed = input_state.action_pressed;
-        player.jump_pressed = input_state.jump_pressed;
-        player.crouch_pressed = input_state.crouch_pressed;
-        player.aim_direction = input_state.aim_direction;
-    }
 
     // Part 2: Determine the player's action, and execute action dependent code
     if (globals.NOCLIP) {
@@ -237,7 +220,7 @@ pub fn move_player(io: std.Io, arg_context: *render.ScreenContext, arg_level: *l
         player.*.sprite.speed_y = player.y_axis * 100;
         player.*.sprite.x += player.*.sprite.speed_x >> 4;
         player.*.sprite.y += player.*.sprite.speed_y >> 4;
-        return 0;
+        return;
     }
 
     var action: PlayerAction = undefined;
@@ -440,7 +423,6 @@ pub fn move_player(io: std.Io, arg_context: *render.ScreenContext, arg_level: *l
             globals.FUME_FLAG = 0;
         }
     }
-    return 0;
 }
 
 fn DEC_LIFE(level: *lvl.Level) void {

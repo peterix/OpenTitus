@@ -48,7 +48,7 @@ const scaler = @import("../scaler.zig");
 pub const Choice = union(enum) {
     /// Start a new game at this level
     new_game: u16,
-    continue_game: game_state.SavedGame,
+    continue_game: game_state.ResumePoint,
 };
 
 const MenuItem = enum {
@@ -191,13 +191,13 @@ fn subMenuContext(background: *SDL.Surface) menu.MenuContext {
 pub fn view_menu(io: std.Io, file: ImageFile, allocator: std.mem.Allocator) !?Choice {
     var selection: usize = 0;
     // Start continues the game in progress, if there is one
-    const saved_game = game.game_state.getSavedGame();
+    const resume_point = game.game_state.getResumePoint();
 
     const menudata = try sqz.unSQZ(io, file.filename, allocator);
     var image_memory = try image.loadImage(menudata, file.format, allocator);
     defer image_memory.deinit();
 
-    var menu_image = try MenuImage.init(image_memory.value, saved_game != null, allocator);
+    var menu_image = try MenuImage.init(image_memory.value, resume_point != null, allocator);
     defer menu_image.deinit();
 
     // The menu with the cursor
@@ -266,7 +266,7 @@ pub fn view_menu(io: std.Io, file: ImageFile, allocator: std.mem.Allocator) !?Ch
             .Activate => {
                 switch (menu_items[selection]) {
                     .Start => {
-                        choice = if (saved_game) |saved| .{ .continue_game = saved } else .{ .new_game = 0 };
+                        choice = if (resume_point) |rp| .{ .continue_game = rp } else .{ .new_game = 0 };
                         break :MENULOOP;
                     },
                     .LevelSelect => {
@@ -292,7 +292,7 @@ pub fn view_menu(io: std.Io, file: ImageFile, allocator: std.mem.Allocator) !?Ch
                             }
                         }
                         if (menu_image.built_scaler != window.getScaler()) {
-                            const rebuilt = try MenuImage.init(image_memory.value, saved_game != null, allocator);
+                            const rebuilt = try MenuImage.init(image_memory.value, resume_point != null, allocator);
                             errdefer {
                                 var r = rebuilt;
                                 r.deinit();

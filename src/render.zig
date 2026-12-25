@@ -170,6 +170,34 @@ pub fn render_sprites(level: *lvl.Level) void {
     }
 }
 
+var toast_buf: [64]u8 = undefined;
+var toast_len: usize = 0;
+var toast_frames: u16 = 0;
+
+/// Show a brief status message in the bottom-left corner of the screen
+pub fn showToast(comptime fmt: []const u8, args: anytype) void {
+    const text = std.fmt.bufPrint(&toast_buf, fmt, args) catch {
+        toast_len = 0;
+        toast_frames = 0;
+        return;
+    };
+    toast_len = text.len;
+    toast_frames = 55;
+}
+
+pub fn clearToast() void {
+    toast_len = 0;
+    toast_frames = 0;
+}
+
+pub fn render_toast() void {
+    if (toast_frames == 0 or toast_len == 0 or window.screen == null) {
+        return;
+    }
+    toast_frames -= 1;
+    fonts.Gold.render(toast_buf[0..toast_len], 6, window.game_height - 16, .{ .shadow = true });
+}
+
 fn render_sprite(spr: *allowzero lvl.Sprite) void {
     if (!spr.enabled) {
         return;

@@ -98,7 +98,7 @@ pub fn CLEAR_DATA(level: *lvl.Level) void {
     SET_DATA_NMI(level);
 }
 
-fn clearsprite(spr: *lvl.Sprite) void {
+pub fn clearsprite(spr: *lvl.Sprite) void {
     spr.enabled = false;
     spr.x = 0;
     spr.y = 0;

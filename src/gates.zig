@@ -185,3 +185,50 @@ pub fn OPEN_SCREEN(context: *render.ScreenContext, level: *lvl.Level) void {
         render.flip_screen(context, true);
     }
 }
+
+/// Reveal an already-rendered restored frame with the same quick wipe-open as `OPEN_SCREEN`,
+/// keeping the restored simulation state untouched across the reveal steps.
+pub fn OPEN_RESTORED_SCREEN(context: *render.ScreenContext) void {
+    const screen = window.screen orelse return;
+    const snapshot = SDL.convertSurface(screen, screen.format) catch return;
+    defer SDL.destroySurface(snapshot);
+
+    var dest: SDL.Rect = undefined;
+    var i: u32 = step_count - 1;
+    while (i >= 2) : (i -= 2) {
+        window.blitFull(snapshot);
+
+        //Clear top
+        dest.x = 0;
+        dest.y = 0;
+        dest.w = globals.screen_width * 16;
+        dest.h = @intCast(i * incY);
+        window.window_clear(&dest);
+
+        //Clear left
+        dest.x = 0;
+        dest.y = 0;
+        dest.w = @intCast(i * incX);
+        dest.h = globals.screen_height * 16;
+        window.window_clear(&dest);
+
+        //Clear bottom
+        dest.x = 0;
+        dest.y = @intCast(rheight - (i * incY));
+        dest.w = globals.screen_width * 16;
+        dest.h = @intCast(i * incY);
+        window.window_clear(&dest);
+
+        //Clear right
+        dest.x = @intCast(rwidth - (i * incX));
+        dest.y = 0;
+        dest.w = @intCast(i * incX);
+        dest.h = globals.screen_height * 16;
+        window.window_clear(&dest);
+
+        render.flip_screen(context, true);
+    }
+
+    window.blitFull(snapshot);
+    render.flip_screen(context, true);
+}

@@ -37,7 +37,9 @@ You need the original game files to make use of OpenTitus. OpenTitus parses the 
 * Run `opentitus` inside the `zig-out` folder. Started from elsewhere, it looks for the game files next to itself.
 * On macOS, build with `make release_macos` (needs Xcode or its command line tools). The release builds aren't signed, so the first time, open `opentitus` with right click → Open, or remove the quarantine flag with `xattr -dr com.apple.quarantine OpenTitus`.
 
-With both games installed, `opentitus --game titus` or `opentitus --game moktar` skips the game selection.
+With both games installed, `opentitus --game titus` or `opentitus --game moktar` skips the game selection. You can also jump directly into a saved JSON state with `opentitus --state <file>` or `opentitus --state clipboard` without modifying your main progress file.
+
+Exiting during gameplay saves the exact game state so `CONTINUE` on the main menu resumes right where you left off. In builds with debug save states enabled, you can also use `F5`/`F9` to save and load slots (`F6`/`F7` to switch slots 1–9), `Ctrl+C`/`Ctrl+V` to copy and paste states via the clipboard, or the **Save States** submenu in the pause menu.
 
 You can get the game files from:
 

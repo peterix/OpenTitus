@@ -67,6 +67,7 @@ const replay = @import("replay.zig");
 const data = @import("data.zig");
 const globals = @import("globals.zig");
 const engine = @import("engine.zig");
+const save_state = @import("save_state.zig");
 const window = @import("window.zig");
 
 const json = @import("json.zig");
@@ -98,6 +99,8 @@ const Options = struct {
     replay_frames: ?usize = null,
     /// Which game to use when both are available
     game: ?data.GameType = null,
+    /// Boot directly into this save state file (or "clipboard")
+    state_path: ?[]const u8 = null,
 };
 
 fn parseOptions(args: []const [:0]const u8) !Options {
@@ -123,8 +126,11 @@ fn parseOptions(args: []const [:0]const u8) !Options {
                 std.log.err("Unknown game '{s}', use 'titus' or 'moktar'", .{args[i]});
                 return error.InvalidArguments;
             }
+        } else if (std.mem.eql(u8, arg, "--state") and i + 1 < args.len) {
+            i += 1;
+            options.state_path = args[i];
         } else {
-            std.log.err("Unknown argument '{s}'. Usage: opentitus [--game titus|moktar] [--replay [frames per level]]", .{arg});
+            std.log.err("Unknown argument '{s}'. Usage: opentitus [--game titus|moktar] [--state <file|clipboard>] [--replay [frames per level]]", .{arg});
             return error.InvalidArguments;
         }
     }
@@ -188,9 +194,27 @@ fn findGameDirectory() void {
 pub fn run(init: std.process.Init) !u8 {
     allocator = init.gpa;
     io = init.io;
-    findGameDirectory();
 
     const options = try parseOptions(try init.minimal.args.toSlice(init.arena.allocator()));
+
+    // Try loading an explicit --state file before changing cwd to the game directory,
+    // so relative paths from the caller's working directory resolve naturally.
+    var initial_state: ?save_state.SaveState = null;
+    if (options.state_path) |state_path| {
+        if (!std.mem.eql(u8, state_path, "clipboard")) {
+            if (save_state.SaveState.readFile(io, allocator, state_path)) |loaded| {
+                initial_state = loaded;
+            } else |err| switch (err) {
+                error.FileNotFound => {},
+                else => {
+                    std.log.err("Could not load save state '{s}': {}", .{ state_path, err });
+                    return err;
+                },
+            }
+        }
+    }
+
+    findGameDirectory();
 
     settings_mem = try Settings.read(allocator, io);
     settings = &settings_mem.value;
@@ -223,11 +247,32 @@ pub fn run(init: std.process.Init) !u8 {
         return runReplay(frames, options.game);
     }
 
+    if (options.state_path) |state_path| {
+        if (initial_state == null) {
+            initial_state = if (std.mem.eql(u8, state_path, "clipboard"))
+                save_state.SaveState.pasteFromClipboard(allocator) catch |err| {
+                    std.log.err("Could not load save state from clipboard: {}", .{err});
+                    return err;
+                }
+            else
+                save_state.SaveState.readFile(io, allocator, state_path) catch |err| {
+                    std.log.err("Could not load save state '{s}': {}", .{ state_path, err });
+                    return err;
+                };
+        }
+        if (options.game) |requested| {
+            if (requested != initial_state.?.game) {
+                std.log.err("Save state is for {s}, not {s}", .{ @tagName(initial_state.?.game), @tagName(requested) });
+                return error.InvalidArguments;
+            }
+        }
+    }
+
     // View the menu when the main loop starts
     var state: c_int = 1;
     var retval: c_int = 0;
 
-    if (!settings.seen_intro) {
+    if (initial_state == null and !settings.seen_intro) {
         retval = intro_text.viewintrotext(allocator) catch |err| VALUE: {
             std.debug.print("Unable to view intro screen: {}", .{err});
             break :VALUE -1;
@@ -241,8 +286,9 @@ pub fn run(init: std.process.Init) !u8 {
     }
 
     const available_games = data.probeGameFiles(io);
-    if (options.game != null) {
-        data.init(pickGame(available_games, options.game) orelse return error.GameDataNotAvailable);
+    const requested_game = if (initial_state) |st| st.game else options.game;
+    if (requested_game != null) {
+        data.init(pickGame(available_games, requested_game) orelse return error.GameDataNotAvailable);
     }
     else if(available_games.moktar and available_games.titus)
     {
@@ -270,6 +316,11 @@ pub fn run(init: std.process.Init) !u8 {
         return 1;
     }
 
+    // Debugging an explicit --state file shouldn't overwrite the player's normal progress/resume file
+    if (initial_state != null) {
+        gs.persist = false;
+    }
+
     game_state_mem = try GameState.read(io, allocator);
     game_state = &game_state_mem.value;
     defer {
@@ -279,30 +330,39 @@ pub fn run(init: std.process.Init) !u8 {
     try audio.engine.init(io, allocator);
     defer audio.engine.deinit();
 
-    if (data.constants.*.logo) |logo| {
-        retval = try image.viewImageFile(
-            io,
-            logo,
-            .FadeInFadeOut,
-            4000,
-            allocator,
-        );
-        if (retval < 0)
-            return 0;
-    }
+    if (initial_state) |loaded| {
+        retval = try engine.playtitus(io, .{ .save_state = loaded }, allocator);
+        if (retval == engine.exit_to_menu) {
+            audio.playTrack(.MainTitle);
+        } else if (retval < 0) {
+            state = 0;
+        }
+    } else {
+        if (data.constants.*.logo) |logo| {
+            retval = try image.viewImageFile(
+                io,
+                logo,
+                .FadeInFadeOut,
+                4000,
+                allocator,
+            );
+            if (retval < 0)
+                return 0;
+        }
 
-    audio.playTrack(.MainTitle);
+        audio.playTrack(.MainTitle);
 
-    if (data.constants.*.intro) |intro| {
-        retval = try image.viewImageFile(
-            io,
-            intro,
-            .FadeInFadeOut,
-            6500,
-            allocator,
-        );
-        if (retval < 0)
-            return 0;
+        if (data.constants.*.intro) |intro| {
+            retval = try image.viewImageFile(
+                io,
+                intro,
+                .FadeInFadeOut,
+                6500,
+                allocator,
+            );
+            if (retval < 0)
+                return 0;
+        }
     }
 
     while (state != 0) {
@@ -313,8 +373,8 @@ pub fn run(init: std.process.Init) !u8 {
         ) orelse break;
 
         retval = switch (choice) {
-            .new_game => |level| try engine.playtitus(io, level, null, allocator),
-            .continue_game => |saved| try engine.playtitus(io, 0, saved, allocator),
+            .new_game => |level| try engine.playtitus(io, .{ .new_game = level }, allocator),
+            .continue_game => |rp| try engine.playtitus(io, .{ .resume_point = rp }, allocator),
         };
         if (retval == engine.exit_to_menu) {
             audio.playTrack(.MainTitle);

@@ -22,50 +22,55 @@
 // General Public License for more details.
 //
 
+const std = @import("std");
+
 const SDL = @import("../SDL.zig");
 
 const render = @import("../render.zig");
 const ScreenContext = render.ScreenContext;
 const window = @import("../window.zig");
-const sprites = @import("../sprites.zig");
 const fonts = @import("fonts.zig");
-const globals = @import("../globals.zig");
 const audio = @import("../audio/audio.zig");
+const debug = @import("../_debug.zig");
+const lvl = @import("../level.zig");
+const save_state = @import("../save_state.zig");
 const options_menu = @import("options_menu.zig");
-const engine = @import("../engine.zig");
+const save_state_menu = @import("save_state_menu.zig");
 
 const input = @import("../input.zig");
-const InputAction = input.InputAction;
 
 const menu = @import("menu.zig");
 const MenuContext = menu.MenuContext;
 
-fn continueFn(menu_context: *MenuContext) ?c_int {
-    _ = menu_context;
-    return 0;
-}
-
-fn exitToMenuFn(menu_context: *MenuContext) ?c_int {
-    _ = menu_context;
-    return engine.exit_to_menu;
-}
-
-fn quitFn(menu_context: *MenuContext) ?c_int {
-    _ = menu_context;
-    return -1;
-}
-
-const MenuEntry = struct {
-    text: []const u8,
-    handler: *const fn (*MenuContext) ?c_int,
+pub const PauseResult = union(enum) {
+    resume_game,
+    exit_to_menu,
+    quit,
+    load_state: save_state.SaveState,
 };
 
-const menu_entries: []const MenuEntry = &.{
-    .{ .text = "Continue", .handler = continueFn },
-    .{ .text = "Options", .handler = options_menu.optionsMenu },
-    .{ .text = "Exit to Menu", .handler = exitToMenuFn },
-    .{ .text = "Quit", .handler = quitFn },
+const MenuItem = enum {
+    Continue,
+    SaveStates,
+    Options,
+    ExitToMenu,
+    Quit,
+
+    fn label(self: MenuItem) []const u8 {
+        return switch (self) {
+            .Continue => "Continue",
+            .SaveStates => "Save States",
+            .Options => "Options",
+            .ExitToMenu => "Exit to Menu",
+            .Quit => "Quit",
+        };
+    }
 };
+
+const menu_items: []const MenuItem = if (debug.enable_cheats)
+    &.{ .Continue, .SaveStates, .Options, .ExitToMenu, .Quit }
+else
+    &.{ .Continue, .Options, .ExitToMenu, .Quit };
 
 fn renderLabel(text: []const u8, y: i16, selected: bool) void {
     const font = if (selected) &fonts.Gold else &fonts.Gray;
@@ -73,8 +78,13 @@ fn renderLabel(text: []const u8, y: i16, selected: bool) void {
     font.render_center(text, y, options);
 }
 
-pub fn pauseMenu(context: *ScreenContext) c_int {
-
+pub fn pauseMenu(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    context: *ScreenContext,
+    level: *const lvl.Level,
+    active_slot: *u8,
+) PauseResult {
     // take a screenshot and use it as a background that fades to black a bit
     const image = SDL.convertSurface(window.screen.?, window.screen.?.format) catch {
         @panic("OOPS");
@@ -93,26 +103,35 @@ pub fn pauseMenu(context: *ScreenContext) c_int {
 
         const input_state = input.processEvents();
         switch (input_state.action) {
-            .Quit => {
-                return -1; //c.TITUS_ERROR_QUIT;
-            },
-            .Escape, .Cancel => {
-                return 0;
-            },
+            .Quit => return .quit,
+            .Escape, .Cancel => return .resume_game,
             .Up => {
                 if (selected > 0) {
                     selected -= 1;
                 }
             },
             .Down => {
-                if (selected < menu_entries.len - 1) {
+                if (selected < menu_items.len - 1) {
                     selected += 1;
                 }
             },
             .Activate => {
-                const ret_val = menu_entries[selected].handler(&menu_context);
-                if (ret_val) |value| {
-                    return value;
+                switch (menu_items[selected]) {
+                    .Continue => return .resume_game,
+                    .SaveStates => {
+                        switch (save_state_menu.saveStateMenu(io, allocator, &menu_context, level, active_slot)) {
+                            .back => {},
+                            .quit => return .quit,
+                            .load_state => |loaded| return .{ .load_state = loaded },
+                        }
+                    },
+                    .Options => {
+                        if (options_menu.optionsMenu(&menu_context)) |result| {
+                            if (result < 0) return .quit;
+                        }
+                    },
+                    .ExitToMenu => return .exit_to_menu,
+                    .Quit => return .quit,
                 }
             },
             else => {},
@@ -126,8 +145,8 @@ pub fn pauseMenu(context: *ScreenContext) c_int {
         const bar = window.scaleRect(.{ .x = 160 - title_width / 2, .y = y, .w = title_width, .h = 1 });
         _ = SDL.fillSurfaceRect(window.screen.?, &bar, SDL.mapSurfaceRGB(window.screen, 0xd0, 0xb0, 0x00));
         y += 27;
-        for (menu_entries, 0..) |entry, i| {
-            renderLabel(entry.text, y, selected == i);
+        for (menu_items, 0..) |item, i| {
+            renderLabel(item.label(), y, selected == i);
             y += 14;
         }
         window.window_render();

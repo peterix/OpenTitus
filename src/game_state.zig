@@ -29,6 +29,7 @@ const window = @import("window.zig");
 const game = @import("game.zig");
 const data = @import("data.zig");
 const lvl = @import("level.zig");
+const save_state = @import("save_state.zig");
 
 const json = @import("json.zig");
 const ManagedJSON = json.ManagedJSON;
@@ -159,14 +160,24 @@ pub const SavedGame = struct {
     }
 };
 
-/// When false, changes to the game state are kept in memory only (used by the replay)
+/// How to continue an interrupted game session
+pub const ResumePoint = union(enum) {
+    /// Exact frame snapshot for seamless resume
+    exact: save_state.SaveState,
+    /// Legacy checkpoint-only save from older titus.json/moktar.json files
+    checkpoint: SavedGame,
+};
+
+/// When false, changes to the game state are kept in memory only (used by the replay and --state)
 pub var persist: bool = true;
 
 pub const GameState = struct {
     levels: JsonList(LevelEntry),
     seed: u32 = 0,
-    /// The game in progress, if any
+    /// Legacy checkpoint save (kept for reading older files)
     saved_game: ?SavedGame = null,
+    /// Exact snapshot of the game in progress, if any
+    saved_state: ?save_state.SaveState = null,
 
     pub fn make_new(io: std.Io, allocator: Allocator) !ManagedJSON(GameState) {
         var seed: u32 = undefined;
@@ -185,7 +196,7 @@ pub const GameState = struct {
             io,
             game_file_name(),
             allocator,
-            std.Io.Limit.limited(20000),
+            std.Io.Limit.limited(1024 * 1024),
         ) catch |err| {
             switch (err) {
                 error.FileNotFound => {
@@ -262,22 +273,37 @@ pub const GameState = struct {
         }
         return saved;
     }
+
+    /// Where to resume the game from: prefers an exact snapshot, falling back to a legacy checkpoint save
+    pub fn getResumePoint(self: *const GameState) ?ResumePoint {
+        if (self.saved_state) |state| {
+            if (state.game == data.game) {
+                if (state.validateHeader()) |_| {
+                    return .{ .exact = state };
+                } else |_| {}
+            }
+        }
+        if (self.getSavedGame()) |saved| {
+            return .{ .checkpoint = saved };
+        }
+        return null;
+    }
 };
 
-/// Remember where to continue the game from
+/// Save the full live gameplay state so exiting and resuming picks up seamlessly
 pub fn save_game(io: std.Io, allocator: std.mem.Allocator, level: *const lvl.Level) !void {
-    var saved = SavedGame.fromLevel(level);
-    saved.check = saved.makeCheck(game.game_state.seed);
-    game.game_state.saved_game = saved;
+    game.game_state.saved_state = save_state.SaveState.capture(level);
+    game.game_state.saved_game = null;
     try game.game_state.write(io, allocator);
 }
 
 /// The game is over, there's nothing to continue
 pub fn clear_saved_game(io: std.Io, allocator: std.mem.Allocator) !void {
-    if (game.game_state.saved_game == null) {
+    if (game.game_state.saved_game == null and game.game_state.saved_state == null) {
         return;
     }
     game.game_state.saved_game = null;
+    game.game_state.saved_state = null;
     try game.game_state.write(io, allocator);
 }
 
@@ -343,4 +369,37 @@ pub fn record_completion(io: std.Io, allocator: std.mem.Allocator, level: u16, b
     entry.stamp(game.game_state.seed, level);
 
     try game.game_state.write(io, allocator);
+}
+
+test "GameState getResumePoint prefers exact saved_state and falls back to legacy saved_game" {
+    data.init(.Titus);
+    var gs = GameState{
+        .levels = JsonList(LevelEntry){},
+        .seed = 12345,
+    };
+
+    // Legacy checkpoint save works when saved_state is absent
+    var legacy = SavedGame{ .level = 1, .lives = 3, .extrabonus = 4 };
+    legacy.check = legacy.makeCheck(gs.seed);
+    gs.saved_game = legacy;
+
+    const rp1 = gs.getResumePoint().?;
+    try std.testing.expect(rp1 == .checkpoint);
+    try std.testing.expectEqual(@as(u16, 1), rp1.checkpoint.level);
+
+    // Exact saved_state takes precedence over legacy saved_game
+    gs.saved_state = .{
+        .version = save_state.current_version,
+        .game = .Titus,
+        .level = 3,
+        .lives = 4,
+    };
+    const rp2 = gs.getResumePoint().?;
+    try std.testing.expect(rp2 == .exact);
+    try std.testing.expectEqual(@as(u16, 3), rp2.exact.level);
+
+    // Wrong-game saved_state is ignored safely
+    gs.saved_state.?.game = .Moktar;
+    const rp3 = gs.getResumePoint().?;
+    try std.testing.expect(rp3 == .checkpoint);
 }

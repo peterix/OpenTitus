@@ -50,6 +50,10 @@ pub const SCANCODE_F1 = This.SDL_SCANCODE_F1;
 pub const SCANCODE_F2 = This.SDL_SCANCODE_F2;
 pub const SCANCODE_F3 = This.SDL_SCANCODE_F3;
 pub const SCANCODE_F4 = This.SDL_SCANCODE_F4;
+pub const SCANCODE_F5 = This.SDL_SCANCODE_F5;
+pub const SCANCODE_F6 = This.SDL_SCANCODE_F6;
+pub const SCANCODE_F7 = This.SDL_SCANCODE_F7;
+pub const SCANCODE_F9 = This.SDL_SCANCODE_F9;
 pub const SCANCODE_F11 = This.SDL_SCANCODE_F11;
 pub const SCANCODE_UP = This.SDL_SCANCODE_UP;
 pub const SCANCODE_DOWN = This.SDL_SCANCODE_DOWN;
@@ -63,6 +67,8 @@ pub const SCANCODE_G = This.SDL_SCANCODE_G;
 pub const SCANCODE_N = This.SDL_SCANCODE_N;
 pub const SCANCODE_Q = This.SDL_SCANCODE_Q;
 pub const SCANCODE_E = This.SDL_SCANCODE_E;
+pub const SCANCODE_C = This.SDL_SCANCODE_C;
+pub const SCANCODE_V = This.SDL_SCANCODE_V;
 
 pub const KMOD_ALT = This.SDL_KMOD_ALT;
 pub const KMOD_CTRL = This.SDL_KMOD_CTRL;
@@ -446,6 +452,28 @@ pub const JOYSTICK_AXIS_MIN = This.SDL_JOYSTICK_AXIS_MIN;
 pub const JOYSTICK_AXIS_MAX = This.SDL_JOYSTICK_AXIS_MAX;
 
 
+
+// Clipboard
+
+pub fn setClipboardText(text: [:0]const u8) bool {
+    return This.SDL_SetClipboardText(text.ptr);
+}
+
+pub fn getClipboardText(allocator: Allocator) !?[]u8 {
+    if (!This.SDL_HasClipboardText()) {
+        return null;
+    }
+    const raw = This.SDL_GetClipboardText();
+    if (raw == null) {
+        return null;
+    }
+    defer This.SDL_free(raw);
+    const slice = std.mem.span(raw);
+    if (slice.len == 0) {
+        return null;
+    }
+    return try allocator.dupe(u8, slice);
+}
 
 // Time handling
 

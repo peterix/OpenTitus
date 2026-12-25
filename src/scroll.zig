@@ -145,6 +145,39 @@ var down_anchor_feet: i16 = 0;
 /// True after stepping onto a lower surface so stairs smoothly ease down toward `REST_LINE`
 var stepping_down: bool = false;
 
+/// Snapshot of the camera's internal easing and vertical lookahead state
+pub const CameraState = struct {
+    easing_value: i16 = 0,
+    camera_top: i16 = 0,
+    last_settled_feet: i16 = 0,
+    last_ground_feet: i16 = 0,
+    looking_down: bool = false,
+    down_anchor_feet: i16 = 0,
+    stepping_down: bool = false,
+};
+
+pub fn getCameraState() CameraState {
+    return .{
+        .easing_value = easing_value,
+        .camera_top = camera_top,
+        .last_settled_feet = last_settled_feet,
+        .last_ground_feet = last_ground_feet,
+        .looking_down = looking_down,
+        .down_anchor_feet = down_anchor_feet,
+        .stepping_down = stepping_down,
+    };
+}
+
+pub fn setCameraState(state: CameraState) void {
+    easing_value = std.math.clamp(state.easing_value, -EASING_RANGE, EASING_RANGE);
+    camera_top = state.camera_top;
+    last_settled_feet = state.last_settled_feet;
+    last_ground_feet = state.last_ground_feet;
+    looking_down = state.looking_down;
+    down_anchor_feet = state.down_anchor_feet;
+    stepping_down = state.stepping_down;
+}
+
 /// If the player's feet go below this line on the screen, the view follows them down.
 /// This shows the tile they stand on and nothing more, same as the original.
 const BOTTOM_LINE = window.game_height - 16;

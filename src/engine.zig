@@ -38,6 +38,7 @@ const elevators = @import("elevators.zig");
 const objects = @import("objects.zig");
 const enemies = @import("enemies.zig");
 const game_state = @import("game_state.zig");
+const save_state = @import("save_state.zig");
 const render = @import("render.zig");
 const ScreenContext = render.ScreenContext;
 const reset = @import("reset.zig");
@@ -50,7 +51,25 @@ const input = @import("input.zig");
 const image = @import("ui/image.zig");
 const status = @import("ui/status.zig");
 const hud = @import("ui/hud.zig");
+const pause_menu = @import("ui/pause_menu.zig");
 const final_cutscene = @import("final_cutscene.zig");
+
+/// How `playtitus` should begin a session
+pub const StartMode = union(enum) {
+    /// Start a new game at this level
+    new_game: u16,
+    /// Continue from the saved session (exact snapshot or legacy checkpoint)
+    resume_point: game_state.ResumePoint,
+    /// Boot straight into an explicit save state (e.g. via --state)
+    save_state: save_state.SaveState,
+};
+
+const LevelOutcome = union(enum) {
+    ended,
+    exit_to_menu,
+    quit,
+    load_state: save_state.SaveState,
+};
 
 /// Load the sprites used by all the levels. Free them with `unloadSprites`.
 pub fn loadSprites(io: std.Io, allocator: std.mem.Allocator) !void {
@@ -107,16 +126,13 @@ pub fn loadLevel(io: std.Io, allocator: std.mem.Allocator, level: *lvl.Level) !c
 /// Returned up from the game loop when the player leaves the game for the main menu
 pub const exit_to_menu: c_int = -2;
 
-/// Advance the game by one frame and draw it.
-/// Returns -1 when the player quits the game, `exit_to_menu` when they go back to the main menu.
-pub fn updateFrame(io: std.Io, context: *ScreenContext, level: *lvl.Level) c_int {
+/// Advance the game by one frame with already-polled `input_state` and draw it.
+pub fn stepFrame(io: std.Io, context: *ScreenContext, level: *lvl.Level, input_state: *const input.InputState) void {
+    player.applyInput(level, input_state);
     globals.IMAGE_COUNTER = (globals.IMAGE_COUNTER + 1) & 0x0FFF; //Cycle from 0 to 0x0FFF
     elevators.move(level);
     objects.move_objects(level); //Object gravity
-    const retval = player.move_player(io, context, level); //Key input, update and move player, handle carried object and decrease timers
-    if (retval < 0) {
-        return retval;
-    }
+    player.move_player(io, level); //Update and move player, handle carried object and decrease timers
     enemies.moveEnemies(level); //Move enemies
     enemies.moveTrash(level); //Move enemy throwed objects
     enemies.SET_NMI(level); //Handle enemies on the screen
@@ -126,16 +142,38 @@ pub fn updateFrame(io: std.Io, context: *ScreenContext, level: *lvl.Level) c_int
     render.render_tiles(level);
     render.render_sprites(level);
     level.tickcount += 1;
+}
+
+/// Advance the game by one frame and draw it (used by deterministic replay).
+/// Returns -1 when the player quits the game.
+pub fn updateFrame(io: std.Io, context: *ScreenContext, level: *lvl.Level) c_int {
+    const input_state = input.processEvents();
+    if (input_state.action == .Quit) {
+        return -1;
+    }
+    stepFrame(io, context, level, input_state);
     return 0;
 }
 
-/// Play the game from `firstlevel`, or continue `saved_game` if there is one
-pub fn playtitus(io: std.Io, firstlevel: u16, saved_game: ?game_state.SavedGame, allocator: std.mem.Allocator) !c_int {
+fn renderRestoredPreview(level: *lvl.Level) void {
+    const saved_bar = globals.BAR_FLAG;
+    render.render_tiles(level);
+    render.render_sprites(level);
+    if (hud.isEnabled()) {
+        hud.render(level);
+    } else {
+        render.render_health_bars(level);
+    }
+    globals.BAR_FLAG = saved_bar;
+    render.render_toast();
+}
+
+/// Play the game according to `start_mode`
+pub fn playtitus(io: std.Io, start_mode: StartMode, allocator: std.mem.Allocator) !c_int {
     var context = render.ScreenContext{};
-
     var retval: c_int = 0;
-
     var level: lvl.Level = undefined;
+    var active_slot: u8 = 1;
 
     // FIXME: this is persistent between levels... do not store it in the level
     level.lives = 2;
@@ -145,11 +183,33 @@ pub fn playtitus(io: std.Io, firstlevel: u16, saved_game: ?game_state.SavedGame,
         return -1;
     };
     defer unloadSprites();
+    defer render.clearToast();
 
-    // Only the first level continues from the saved game
-    var continuing = saved_game;
-    level.levelnumber = if (saved_game) |saved| saved.level else firstlevel;
-    while (level.levelnumber < data.constants.*.levelfiles.len) : (level.levelnumber += 1) {
+    var pending_state: ?save_state.SaveState = null;
+    var pending_checkpoint: ?game_state.SavedGame = null;
+    var reveal_on_restore: bool = true;
+
+    switch (start_mode) {
+        .new_game => |firstlevel| {
+            level.levelnumber = firstlevel;
+        },
+        .resume_point => |rp| switch (rp) {
+            .exact => |st| {
+                pending_state = st;
+                level.levelnumber = st.level;
+            },
+            .checkpoint => |saved| {
+                pending_checkpoint = saved;
+                level.levelnumber = saved.level;
+            },
+        },
+        .save_state => |st| {
+            pending_state = st;
+            level.levelnumber = st.level;
+        },
+    }
+
+    while (level.levelnumber < data.constants.*.levelfiles.len) {
         retval = loadLevel(io, allocator, &level) catch |err| switch (err) {
             error.CannotReadLevelFile => return 1,
             else => return err,
@@ -158,39 +218,69 @@ pub fn playtitus(io: std.Io, firstlevel: u16, saved_game: ?game_state.SavedGame,
             return retval;
         }
         defer lvl.freelevel(&level, allocator);
+
         // The status screen converts extra bonus into lives when entering a level, not when continuing it
         var first = true;
-        if (continuing) |saved| {
+        if (pending_checkpoint) |saved| {
             saved.apply(&level);
-            continuing = null;
+            pending_checkpoint = null;
             first = false;
         }
 
+        var jump_to_level: ?u16 = null;
+
         while (true) {
-            audio.playTrack(.Bonus);
-            reset.CLEAR_DATA(&level);
-
-            globals.GODMODE = false;
-            globals.NOCLIP = false;
-
-            // The level (re)starts here, so the game can continue from here too
-            saveGame(io, allocator, &level);
-
-            retval = status.viewstatus(&level, first);
-            first = false;
-            if (retval < 0) {
-                return retval;
+            var restored = false;
+            if (pending_state) |st| {
+                pending_state = null;
+                if (st.apply(&level)) |_| {
+                    restored = true;
+                    first = false;
+                } else |err| {
+                    std.log.err("Could not restore saved state: {}", .{err});
+                }
             }
 
-            audio.playTrack(level.music);
+            if (restored) {
+                audio.playTrack(level.music);
+                render.screencontext_reset(&context);
+                renderRestoredPreview(&level);
+                if (reveal_on_restore) {
+                    gates.OPEN_RESTORED_SCREEN(&context);
+                } else {
+                    render.flip_screen(&context, true);
+                }
+                reveal_on_restore = true;
+            } else {
+                audio.playTrack(.Bonus);
+                reset.CLEAR_DATA(&level);
+                scroll.scrollToPlayer(&level);
 
-            // scroll to where the player is while 'closing' and 'opening' the screen to obscure the sudden change
-            gates.CLOSE_SCREEN(&context);
-            scroll.scrollToPlayer(&level);
-            gates.OPEN_SCREEN(&context, &level);
+                globals.GODMODE = false;
+                globals.NOCLIP = false;
 
-            render.render_tiles(&level);
-            render.flip_screen(&context, true);
+                // The level (re)starts here, so the game can continue from here too
+                saveGame(io, allocator, &level);
+
+                const had_bonus_conversion = first and level.extrabonus >= 10;
+                retval = status.viewstatus(&level, first);
+                first = false;
+                if (had_bonus_conversion) {
+                    saveGame(io, allocator, &level);
+                }
+                if (retval < 0) {
+                    return retval;
+                }
+
+                audio.playTrack(level.music);
+
+                // Reveal the level from black
+                gates.CLOSE_SCREEN(&context);
+                gates.OPEN_SCREEN(&context, &level);
+
+                render.render_tiles(&level);
+                render.flip_screen(&context, true);
+            }
 
             game_state.visit_level(
                 io,
@@ -200,9 +290,16 @@ pub fn playtitus(io: std.Io, firstlevel: u16, saved_game: ?game_state.SavedGame,
                 std.log.err("Could not record level entry: {}", .{err});
             };
 
-            retval = playlevel(io, allocator, &context, &level);
-            if (retval < 0) {
-                return retval;
+            switch (playlevel(io, allocator, &context, &level, &active_slot)) {
+                .quit => return -1,
+                .exit_to_menu => return exit_to_menu,
+                .load_state => |loaded| {
+                    pending_state = loaded;
+                    reveal_on_restore = false;
+                    jump_to_level = loaded.level;
+                    break;
+                },
+                .ended => {},
             }
 
             if (globals.NEWLEVEL_FLAG) {
@@ -239,9 +336,10 @@ pub fn playtitus(io: std.Io, firstlevel: u16, saved_game: ?game_state.SavedGame,
             }
         }
 
-        if (retval < 0) {
-            unreachable;
-            // return retval;
+        if (jump_to_level) |target_level| {
+            level.levelnumber = target_level;
+        } else {
+            level.levelnumber += 1;
         }
     }
     // The game is finished, there's nothing to continue
@@ -264,7 +362,7 @@ pub fn playtitus(io: std.Io, firstlevel: u16, saved_game: ?game_state.SavedGame,
         }
     }
 
-    return (0);
+    return 0;
 }
 
 // FIXME: most of the different return values are meaningless and unused
@@ -296,8 +394,34 @@ fn saveGame(io: std.Io, allocator: std.mem.Allocator, level: *const lvl.Level) v
     };
 }
 
-fn playlevel(io: std.Io, allocator: std.mem.Allocator, context: *ScreenContext, level: *lvl.Level) c_int {
-    var retval: c_int = 0;
+fn applyLoadedStateInPlace(
+    context: *ScreenContext,
+    level: *lvl.Level,
+    loaded: *const save_state.SaveState,
+    checkpoint: *struct { i16, i16 },
+    comptime toast_fmt: []const u8,
+    toast_args: anytype,
+) bool {
+    loaded.apply(level) catch |err| {
+        std.log.err("Could not apply save state: {}", .{err});
+        render.showToast("LOAD FAILED", .{});
+        return false;
+    };
+    checkpoint.* = .{ level.player.initX, level.player.initY };
+    render.showToast(toast_fmt, toast_args);
+    render.render_tiles(level);
+    render.render_sprites(level);
+    render.screencontext_reset(context);
+    return true;
+}
+
+fn playlevel(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    context: *ScreenContext,
+    level: *lvl.Level,
+    active_slot: *u8,
+) LevelOutcome {
     var firstrun = true;
     var checkpoint = .{ level.player.initX, level.player.initY };
 
@@ -308,30 +432,124 @@ fn playlevel(io: std.Io, allocator: std.mem.Allocator, context: *ScreenContext, 
             } else {
                 render.render_health_bars(level);
             }
+            render.render_toast();
             audio.music_restart_if_finished();
             render.flip_screen(context, true);
         }
         firstrun = false;
-        retval = updateFrame(io, context, level);
-        if (retval < 0) {
-            // Quitting keeps the checkpoint, and the lives and bonuses so far
-            saveGame(io, allocator, level);
-            return retval;
+
+        // Poll input at a clean inter-frame boundary so pausing, exiting, and save states never capture a half-stepped frame
+        const input_state = input.processEvents();
+        switch (input_state.action) {
+            .Quit => {
+                saveGame(io, allocator, level);
+                return .quit;
+            },
+            .Escape, .ToggleMenu => {
+                switch (pause_menu.pauseMenu(io, allocator, context, level, active_slot)) {
+                    .resume_game => {},
+                    .exit_to_menu => {
+                        saveGame(io, allocator, level);
+                        return .exit_to_menu;
+                    },
+                    .quit => {
+                        saveGame(io, allocator, level);
+                        return .quit;
+                    },
+                    .load_state => |loaded| {
+                        if (loaded.level == level.levelnumber) {
+                            _ = applyLoadedStateInPlace(context, level, &loaded, &checkpoint, "STATE LOADED", .{});
+                            continue;
+                        }
+                        render.showToast("LOADED LV {d}", .{loaded.level + 1});
+                        return .{ .load_state = loaded };
+                    },
+                }
+            },
+            .Status => {
+                if (status.viewstatus(level, false) < 0) {
+                    saveGame(io, allocator, level);
+                    return .quit;
+                }
+                render.screencontext_reset(context);
+            },
+            .QuickSave => {
+                const state = save_state.SaveState.capture(level);
+                if (save_state.saveSlot(&state, io, active_slot.*)) |_| {
+                    render.showToast("SAVED SLOT {d}", .{active_slot.*});
+                } else |err| {
+                    std.log.err("Could not save state slot {d}: {}", .{ active_slot.*, err });
+                    render.showToast("SAVE FAILED", .{});
+                }
+            },
+            .QuickLoad => {
+                if (save_state.loadSlot(io, allocator, data.game, active_slot.*)) |loaded| {
+                    if (loaded.level == level.levelnumber) {
+                        _ = applyLoadedStateInPlace(context, level, &loaded, &checkpoint, "LOADED SLOT {d}", .{active_slot.*});
+                        continue;
+                    }
+                    render.showToast("LOADED SLOT {d}", .{active_slot.*});
+                    return .{ .load_state = loaded };
+                } else |err| switch (err) {
+                    error.FileNotFound => render.showToast("SLOT {d} EMPTY", .{active_slot.*}),
+                    error.WrongGame => render.showToast("WRONG GAME", .{}),
+                    else => {
+                        std.log.err("Could not load state slot {d}: {}", .{ active_slot.*, err });
+                        render.showToast("LOAD FAILED", .{});
+                    },
+                }
+            },
+            .PrevSaveSlot => {
+                active_slot.* = if (active_slot.* <= 1) save_state.slot_count else active_slot.* - 1;
+                render.showToast("SLOT {d}", .{active_slot.*});
+            },
+            .NextSaveSlot => {
+                active_slot.* = if (active_slot.* >= save_state.slot_count) 1 else active_slot.* + 1;
+                render.showToast("SLOT {d}", .{active_slot.*});
+            },
+            .CopyState => {
+                const state = save_state.SaveState.capture(level);
+                if (state.copyToClipboard(allocator)) |_| {
+                    render.showToast("COPIED STATE", .{});
+                } else |err| {
+                    std.log.err("Could not copy state to clipboard: {}", .{err});
+                    render.showToast("COPY FAILED", .{});
+                }
+            },
+            .PasteState => {
+                if (save_state.SaveState.pasteFromClipboard(allocator)) |loaded| {
+                    if (loaded.game != data.game) {
+                        render.showToast("WRONG GAME", .{});
+                    } else if (loaded.level == level.levelnumber) {
+                        _ = applyLoadedStateInPlace(context, level, &loaded, &checkpoint, "PASTED STATE", .{});
+                        continue;
+                    } else {
+                        render.showToast("PASTED LV {d}", .{loaded.level + 1});
+                        return .{ .load_state = loaded };
+                    }
+                } else |err| switch (err) {
+                    error.ClipboardEmpty => render.showToast("CLIPBOARD EMPTY", .{}),
+                    else => render.showToast("INVALID STATE", .{}),
+                }
+            },
+            else => {},
         }
+
+        stepFrame(io, context, level, input_state);
+
         // Reached a checkpoint
         if (level.player.initX != checkpoint[0] or level.player.initY != checkpoint[1]) {
             checkpoint = .{ level.player.initX, level.player.initY };
             saveGame(io, allocator, level);
         }
-        retval = resetLevel(context, level); //Check terminate flags (finishlevel, gameover, death or theend)
+        const retval = resetLevel(context, level); //Check terminate flags (finishlevel, gameover, death or theend)
         if (retval < 0) {
-            return retval;
+            return .quit;
         }
         if (retval != 0) {
-            break;
+            return .ended;
         }
     }
-    return (0);
 }
 
 fn death(context: *ScreenContext, level: *lvl.Level) void {

@@ -64,7 +64,15 @@ pub const InputAction = enum {
     NoClip,
     LoseLife,
     GameOver,
-    SkipLevel
+    SkipLevel,
+
+    // Development save states.
+    QuickSave,
+    QuickLoad,
+    PrevSaveSlot,
+    NextSaveSlot,
+    CopyState,
+    PasteState,
 };
 
 pub const InputDevice = enum {
@@ -363,6 +371,33 @@ pub fn processEvents() *InputState {
                         else => {
                             // NOOP
                         },
+                    }
+                }
+                if (debug.enable_cheats) {
+                    switch (event.key.scancode) {
+                        SDL.SCANCODE_F5 => {
+                            g_input_state.action = .QuickSave;
+                        },
+                        SDL.SCANCODE_F6 => {
+                            g_input_state.action = .PrevSaveSlot;
+                        },
+                        SDL.SCANCODE_F7 => {
+                            g_input_state.action = .NextSaveSlot;
+                        },
+                        SDL.SCANCODE_F9 => {
+                            g_input_state.action = .QuickLoad;
+                        },
+                        SDL.SCANCODE_C => {
+                            if ((mods & @as(c_uint, @bitCast(SDL.KMOD_CTRL))) != 0) {
+                                g_input_state.action = .CopyState;
+                            }
+                        },
+                        SDL.SCANCODE_V => {
+                            if ((mods & @as(c_uint, @bitCast(SDL.KMOD_CTRL))) != 0) {
+                                g_input_state.action = .PasteState;
+                            }
+                        },
+                        else => {},
                     }
                 }
                 switch (event.key.scancode) {
